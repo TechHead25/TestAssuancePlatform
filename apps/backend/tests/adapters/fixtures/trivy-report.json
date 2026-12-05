@@ -1,0 +1,83 @@
+{
+  "SchemaVersion": 2,
+  "ArtifactName": "https://github.com/example/shop",
+  "ArtifactType": "repository",
+  "Results": [
+    {
+      "Target": "package-lock.json",
+      "Class": "lang-pkgs",
+      "Type": "npm",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2021-44906",
+          "PkgName": "minimist",
+          "InstalledVersion": "1.2.5",
+          "FixedVersion": "1.2.6",
+          "Severity": "CRITICAL",
+          "Title": "Prototype pollution in minimist",
+          "Description": "Minimist <=1.2.5 is vulnerable to Prototype Pollution via file index.js, function setKey().",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2021-44906",
+          "References": ["https://github.com/advisories/GHSA-xvch-5gv4-984h"]
+        },
+        {
+          "VulnerabilityID": "CVE-2022-24999",
+          "PkgName": "qs",
+          "InstalledVersion": "6.7.0",
+          "FixedVersion": "6.7.3, 6.10.3",
+          "Severity": "HIGH",
+          "Title": "qs: prototype poisoning causes the hang of the node process",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2022-24999"
+        },
+        {
+          "VulnerabilityID": "CVE-2024-0001",
+          "PkgName": "left-pad",
+          "InstalledVersion": "1.0.0",
+          "Severity": "MEDIUM",
+          "Title": "Hypothetical issue with no fix"
+        }
+      ]
+    },
+    {
+      "Target": "Dockerfile",
+      "Class": "config",
+      "Type": "dockerfile",
+      "Misconfigurations": [
+        {
+          "Type": "Dockerfile Security Check",
+          "ID": "DS002",
+          "AVDID": "AVD-DS-0002",
+          "Title": "Image user should not be 'root'",
+          "Description": "Running containers with 'root' user can lead to a container escape situation.",
+          "Message": "Specify at least 1 USER command in Dockerfile with non-root user as argument",
+          "Resolution": "Add 'USER <non root user name>' line to the Dockerfile",
+          "Severity": "HIGH",
+          "PrimaryURL": "https://avd.aquasec.com/misconfig/ds002",
+          "Status": "FAIL",
+          "CauseMetadata": { "StartLine": 1, "EndLine": 1 }
+        },
+        {
+          "ID": "DS026",
+          "AVDID": "AVD-DS-0026",
+          "Title": "No HEALTHCHECK defined",
+          "Severity": "LOW",
+          "Status": "PASS"
+        }
+      ]
+    },
+    {
+      "Target": "config/settings.js",
+      "Class": "secret",
+      "Secrets": [
+        {
+          "RuleID": "aws-access-key-id",
+          "Category": "AWS",
+          "Severity": "CRITICAL",
+          "Title": "AWS Access Key ID",
+          "StartLine": 12,
+          "EndLine": 12,
+          "Match": "const key = \"AKIA****************\""
+        }
+      ]
+    }
+  ]
+}

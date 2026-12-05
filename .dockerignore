@@ -1,0 +1,6 @@
+**/node_modules
+**/dist
+legacy-ts
+.git
+.env
+data

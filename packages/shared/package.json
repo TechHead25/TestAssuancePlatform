@@ -1,0 +1,21 @@
+{
+  "name": "@assurance/shared",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "FROZEN Day-1 integration contract shared by frontend, API, worker and adapters.",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./constants": "./src/constants.js",
+    "./api": "./src/api.contract.js",
+    "./job": "./src/job.contract.js",
+    "./adapter": "./src/adapter.contract.js"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "^3.0.7"
+  }
+}

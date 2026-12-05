@@ -1,0 +1,8 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "web-mock", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev:mock", "--workspace=apps/frontend", "--", "--port", "5174"], "port": 5174 },
+    { "name": "web", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--workspace=apps/frontend"], "port": 5173 },
+    { "name": "api", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--workspace=apps/backend"], "port": 4000 }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "name": "@assurance/backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "start:worker": "node src/worker.js",
+    "dev": "node --watch-path=./src --watch-path=../../packages/shared/src src/server.js",
+    "dev:worker": "node --watch-path=./src --watch-path=../../packages/shared/src src/worker.js",
+    "seed": "node src/config/seed.js",
+    "adapter": "node src/adapters/cli.js",
+    "test": "vitest run",
+    "test:api": "vitest run tests/api",
+    "test:reliability": "vitest run tests/reliability",
+    "test:adapters": "vitest run tests/adapters",
+    "test:e2e": "vitest run --config vitest.e2e.config.js",
+    "browsers:install": "playwright install chromium"
+  },
+  "dependencies": {
+    "@assurance/shared": "*",
+    "bcryptjs": "^2.4.3",
+    "bullmq": "^5.41.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "ioredis": "^5.5.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.10.1",
+    "playwright": "1.65.2",
+    "swagger-ui-express": "^5.0.1"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^10.1.4",
+    "supertest": "^7.0.0",
+    "vitest": "^3.0.7"
+  }
+}

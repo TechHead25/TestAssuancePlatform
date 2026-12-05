@@ -1,0 +1,36 @@
+{
+  "version": "1.99.0",
+  "results": [
+    {
+      "check_id": "javascript.express.security.audit.xss.direct-response-write.direct-response-write",
+      "path": "routes/profile.js",
+      "start": { "line": 42, "col": 5, "offset": 1200 },
+      "end": { "line": 42, "col": 40, "offset": 1235 },
+      "extra": {
+        "message": "Detected directly writing to a Response object from user-defined input. This could result in XSS.",
+        "severity": "WARNING",
+        "metadata": {
+          "cwe": ["CWE-79: Improper Neutralization of Input During Web Page Generation"],
+          "owasp": ["A03:2021 - Injection"],
+          "references": ["https://owasp.org/Top10/A03_2021-Injection"],
+          "impact": "MEDIUM"
+        },
+        "lines": "    res.send(req.query.name);"
+      }
+    },
+    {
+      "check_id": "javascript.lang.security.audit.code-string-concat.code-string-concat",
+      "path": "app/eval.js",
+      "start": { "line": 7, "col": 3 },
+      "end": { "line": 7, "col": 30 },
+      "extra": {
+        "message": "Found data from an Express or Next web request flowing to `eval`.",
+        "severity": "ERROR",
+        "metadata": { "cwe": ["CWE-95"] },
+        "lines": "  eval(req.body.code);",
+        "fix": "// remove eval; parse input explicitly"
+      }
+    }
+  ],
+  "errors": []
+}

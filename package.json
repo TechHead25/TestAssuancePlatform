@@ -1,0 +1,30 @@
+{
+  "name": "assurance-orchestrator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "End-to-End Application Assurance & Security Testing Orchestration Platform",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,worker,web -c blue,magenta,green \"npm:dev:api\" \"npm:dev:worker\" \"npm:dev:web\"",
+    "dev:api": "npm run dev --workspace=apps/backend",
+    "dev:worker": "npm run dev:worker --workspace=apps/backend",
+    "dev:web": "npm run dev --workspace=apps/frontend",
+    "dev:mock": "npm run dev:mock --workspace=apps/frontend",
+    "infra:up": "docker compose up -d mongodb redis",
+    "infra:down": "docker compose down",
+    "seed": "npm run seed --workspace=apps/backend",
+    "build": "npm run build --workspace=apps/frontend",
+    "test": "npm test --workspaces --if-present",
+    "test:api": "npm run test:api --workspace=apps/backend",
+    "test:reliability": "npm run test:reliability --workspace=apps/backend",
+    "test:adapters": "npm run test:adapters --workspace=apps/backend",
+    "test:e2e": "npm run test:e2e --workspace=apps/backend"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

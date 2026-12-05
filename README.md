@@ -1,0 +1,86 @@
+# Assurance Orchestrator
+
+End-to-End Application Assurance & Security Testing Orchestration Platform, built to the
+*Team Engineering Blueprint (JS Edition)*. It is a plain JavaScript ES-module npm-workspaces
+monorepo, and each member's code lives in that member's own folders.
+
+| Member | Track | Folders |
+|---|---|---|
+| **Parth** | React dashboard (Vite + Tailwind) | `apps/frontend/**` |
+| **Shrish** | Express REST API, JWT/RBAC, SSRF guard, idempotent scheduling, Swagger | `apps/backend/src/{api,models,middleware}/**`, `src/server.js` |
+| **Alok** | BullMQ worker, fencing tokens, heartbeats, stale-run sweeper, retries, cancellation, Docker | `apps/backend/src/worker/**`, `src/worker.js`, `docker-compose.yml`, `apps/backend/Dockerfile`, `tests/reliability/**` |
+| **Ayushman** | Playwright and Trivy/Semgrep adapters, registry, normalizer | `apps/backend/src/adapters/**`, `tests/adapters/**` |
+| *Frozen contract* | Shared constants, API, job and adapter contracts | `packages/shared/src/**` |
+
+`apps/backend/src/config/` holds the env, connection, logger and seed helpers that both the API and the worker use.
+
+## Architecture
+
+```
+React UI ──HTTP/JWT──▶ Express API ──createJobPayload──▶ Redis (BullMQ "test-runs")
+   ▲  poll /runs/:id every 2s │  SSRF guard (DNS-resolved)          │
+   │                          ▼                                     ▼
+   └──────────────────── MongoDB ◀──fenced writes {_id, attemptToken}── Worker(s) ──getAdapter()──▶ Playwright / Trivy / Semgrep
+                                         ▲ heartbeat 5s · sweeper 15s (stale > 30s → re-enqueue, max 3)
+```
+
+## Run it
+
+### Option A: full stack in Docker (recommended)
+```powershell
+docker compose up --build              # UI http://localhost:8080 · API docs http://localhost:4000/api/docs
+docker compose up --build --scale worker=2
+docker compose exec backend-api node src/config/seed.js   # demo accounts
+```
+
+### Option B: local dev (hot reload)
+Requirements: Node 20+, MongoDB 7, and Redis 6.2+. The infra can come from Docker, Atlas or Upstash.
+```powershell
+npm install
+copy .env.example .env
+npm run infra:up                        # mongodb + redis containers
+npm run browsers:install --workspace=apps/backend   # Chromium for the Playwright adapter
+npm run seed
+npm run dev                             # API :4000 + worker + UI :5173
+```
+
+### Option C: UI only, no backend
+```powershell
+npm run dev:mock                        # VITE_USE_MOCK=true, simulated QUEUED→RUNNING→SUCCEEDED
+```
+
+Demo logins (from `npm run seed` or mock mode):
+- `admin@assurance.test` / `Admin@12345` (ADMIN)
+- `tester@assurance.test` / `Tester@12345` (TESTER)
+
+Trivy scans need the `trivy` binary on PATH (the Docker image already includes it), and the
+target must be a git repository URL (or set `scanType: image`). Semgrep scans need `semgrep` and `git`.
+
+## Tests
+```powershell
+npm test                    # everything
+npm run test:api            # RBAC, SSRF (127.0.0.1 / 169.254.169.254 → 400), idempotency, cancel
+npm run test:reliability    # transient retry, mid-run cancel, crash recovery + fencing
+npm run test:adapters       # fixture normalization, real Chromium, process kill on abort
+```
+The API and reliability suites use an in-memory MongoDB (`mongodb-memory-server`), so they don't need Docker.
+
+### Full-stack end-to-end test (live stack)
+`apps/backend/tests/e2e/full-stack.e2e.js` exercises the live deployment: real DNS SSRF checks, RBAC, an idempotent
+Playwright run through Redis/BullMQ and the worker, cancellation of running and queued runs, **killing the worker
+container mid-run** (recovered through the stale sweeper and fencing), a real Trivy repo scan, and the React UI driven by Chromium.
+```powershell
+docker compose --env-file .env.docker up -d --build      # .env.docker remaps host ports (UI :8081, Mongo :27018, Redis :6381)
+docker compose --env-file .env.docker exec backend-api node src/config/seed.js
+npm run test:e2e                                          # E2E_TRIVY=0 / E2E_DOCKER=0 skip the slow or destructive parts
+```
+
+## Key behaviours
+- **RBAC:** ADMIN manages projects and targets; TESTER and ADMIN trigger and cancel runs. The first account registered on a fresh install becomes ADMIN.
+- **SSRF:** only `http`/`https` URLs are accepted. The hostname is resolved with `dns.promises.lookup({all:true})`, and a URL is rejected if any of its addresses is loopback, RFC1918, link-local or metadata, CGNAT, multicast, or the IPv6 or IPv4-mapped equivalent. The check runs when a target is registered, again on `POST /api/runs`, and again in the worker right before execution (defeats DNS rebinding). Playwright navigations, redirects and link probes are checked too.
+- **Idempotency:** the client sends a UUID `idempotencyKey`, and a unique index on `(projectId, idempotencyKey)` enforces it. A retry returns the existing run with HTTP 200. BullMQ job ids are deterministic (`run-<id>-a<attempt>`).
+- **Fencing:** each claim gets a fresh `attemptToken`. Every write filters on `{_id, attemptToken}`, so a late stale worker can't overwrite a newer attempt.
+- **Retries:** transient errors are retried with exponential backoff (2s, 4s, 8s). Permanent errors fail immediately.
+- **Cancellation:** the worker checks `cancelRequested` every 2s and calls `AbortController.abort()`. The adapter then closes the browser or kills the CLI process.
+
+`legacy-ts/` holds the earlier TypeScript scaffold. It isn't part of the workspaces and can be deleted.
