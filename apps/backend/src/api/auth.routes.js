@@ -29,7 +29,10 @@ export function authRoutes() {
     asyncHandler(async (req, res) => {
       const email = req.body.email.toLowerCase().trim();
       if (await User.exists({ email })) throw HttpError.conflict('An account with this email already exists');
-      const isFirst = (await User.estimatedDocumentCount()) === 0;
+      const isFirst = (await User.countDocuments()) === 0;
+      if (!isFirst && !env.allowRegistration) {
+        throw HttpError.forbidden('Self-registration is disabled on this server. Ask an admin to create your account.');
+      }
       const user = await User.create({
         email,
         name: req.body.name.trim(),

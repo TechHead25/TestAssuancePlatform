@@ -10,6 +10,7 @@
     "dev": "node --watch-path=./src --watch-path=../../packages/shared/src src/server.js",
     "dev:worker": "node --watch-path=./src --watch-path=../../packages/shared/src src/worker.js",
     "seed": "node src/config/seed.js",
+    "create-user": "node src/config/create-user.js",
     "adapter": "node src/adapters/cli.js",
     "test": "vitest run",
     "test:api": "vitest run tests/api",

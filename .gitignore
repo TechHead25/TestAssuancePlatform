@@ -45,3 +45,6 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+
+# Server-only compose override (copied from deploy/docker-compose.prod.yml)
+docker-compose.override.yml

@@ -1,0 +1,16 @@
+# Production override. On the server it is copied to ./docker-compose.override.yml,
+# which `docker compose` merges automatically.
+#
+# - MongoDB, Redis and the API get NO published ports (Docker bypasses host firewalls,
+#   so publishing them would expose an unauthenticated database to the internet).
+# - The UI (nginx, which also proxies /api) listens on localhost only; Caddy on the
+#   host terminates HTTPS and forwards to it.
+services:
+  mongodb:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  backend-api:
+    ports: !reset []
+  frontend:
+    ports: !override ["127.0.0.1:8080:80"]

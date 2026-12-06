@@ -29,6 +29,11 @@ export const env = Object.freeze({
   corsOrigin: (process.env.CORS_ORIGIN ?? 'http://localhost:5173').split(',').map((s) => s.trim()),
   /** Dev escape hatch to scan apps on localhost. NEVER enable in production. */
   allowPrivateTargets: bool(process.env.ALLOW_PRIVATE_TARGETS, false),
+  /**
+   * Public self-registration. When false, only the very first account (the bootstrap
+   * ADMIN) can register; further users are created with `node src/config/create-user.js`.
+   */
+  allowRegistration: bool(process.env.ALLOW_REGISTRATION, true),
   workerConcurrency: int(process.env.WORKER_CONCURRENCY, 2),
   jobTimeoutMs: int(process.env.WORKER_JOB_TIMEOUT_MS, 5 * 60_000),
   trivyBin: process.env.TRIVY_BIN ?? 'trivy',

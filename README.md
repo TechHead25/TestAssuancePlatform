@@ -26,6 +26,8 @@ React UI ──HTTP/JWT──▶ Express API ──createJobPayload──▶ Red
 
 ## Run it
 
+> **Deploying live?** See [docs/DEPLOY_ORACLE.md](docs/DEPLOY_ORACLE.md): a free Oracle Cloud ARM server, set up with a one-command script and automatic HTTPS.
+
 ### Option A: full stack in Docker (recommended)
 ```powershell
 docker compose up --build              # UI http://localhost:8080 · API docs http://localhost:4000/api/docs
