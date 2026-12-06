@@ -19,6 +19,10 @@ export const Endpoints = Object.freeze({
   runs: '/runs', // GET ?projectId&status&limit -> { runs: RunSummary[] } | POST CreateRunRequest -> { run, created }
   run: (id) => `/runs/${id}`, // GET -> { run: RunDetail }
   cancelRun: (id) => `/runs/${id}/cancel`, // POST -> { run: RunDetail }
+  // Added (additive): optional AI remediation. aiStatus -> { enabled, model }.
+  aiStatus: '/ai/status',
+  // POST -> { suggestion: { text, model, createdAt, cached } } (TESTER/ADMIN; 503 when no API key is configured)
+  suggestFix: (runId, findingId) => `/runs/${runId}/findings/${encodeURIComponent(findingId)}/suggest-fix`,
   stats: '/stats', // GET -> DashboardStats
   health: '/health', // GET -> { status, mongo, redis }
 });

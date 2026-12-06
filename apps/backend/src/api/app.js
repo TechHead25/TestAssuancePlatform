@@ -11,12 +11,13 @@ import { projectRoutes } from './project.routes.js';
 import { runRoutes } from './run.routes.js';
 import { statsRoutes } from './stats.routes.js';
 import { openApiSpec } from './swagger.js';
+import { createAiSuggester } from './aiSuggest.js';
 
 /**
  * Build the Express app. Dependencies are injected so tests can use an in-memory queue.
- * @param {{ producer: { enqueueRun: Function, ping?: Function } }} deps
+ * @param {{ producer: { enqueueRun: Function, ping?: Function }, ai?: ReturnType<typeof createAiSuggester> }} deps
  */
-export function createApp({ producer }) {
+export function createApp({ producer, ai = createAiSuggester({ apiKey: env.anthropicApiKey, model: env.aiModel }) }) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -44,7 +45,8 @@ export function createApp({ producer }) {
 
   api.use('/auth', authRoutes());
   api.use('/projects', projectRoutes());
-  api.use('/runs', runRoutes({ producer }));
+  api.get('/ai/status', (_req, res) => res.json({ enabled: ai.enabled, model: ai.enabled ? ai.model : null }));
+  api.use('/runs', runRoutes({ producer, ai }));
   api.use('/stats', statsRoutes());
 
   app.use(API_PREFIX, api);

@@ -39,6 +39,10 @@ export const env = Object.freeze({
   trivyBin: process.env.TRIVY_BIN ?? 'trivy',
   semgrepBin: process.env.SEMGREP_BIN ?? 'semgrep',
   authRateLimitMax: int(process.env.AUTH_RATE_LIMIT_MAX, 50),
+  /** Optional AI fix suggestions (Claude). Disabled when no API key is set. */
+  anthropicApiKey: process.env.ANTHROPIC_API_KEY || '',
+  aiModel: process.env.AI_MODEL || 'claude-opus-5-5',
+  aiRateLimitMax: int(process.env.AI_RATE_LIMIT_MAX, 30), // per user per hour
 });
 
 if (env.isProd && env.jwtSecret.startsWith('dev-only')) {

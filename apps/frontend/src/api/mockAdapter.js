@@ -336,6 +336,30 @@ export const mockApi = {
   async health() {
     return { status: 'ok', mongo: 'mock', redis: 'mock' };
   },
+  async aiStatus() {
+    return { enabled: true, model: 'mock' };
+  },
+  async suggestFix(rid, findingId) {
+    await delay(600);
+    requireRole(Role.ADMIN, Role.TESTER);
+    const run = db.runs.find((r) => r.id === rid);
+    const f = run?.findings.find((x) => x.id === findingId);
+    if (!f) throw new MockError(404, ErrorCode.NOT_FOUND, 'Finding not found');
+    const text = `## What this means
+(Mock AI) ${f.title}
+
+## Risk
+Depends on exposure; treat ${f.severity} findings first.
+
+## How to fix
+1. ${f.remediation || 'Apply the vendor fix.'}
+
+## How to verify
+Re-run the same scan and confirm this finding is gone.`;
+    f.aiSuggestion = { text, model: 'mock', createdAt: now() };
+    save();
+    return { suggestion: { ...f.aiSuggestion, cached: false } };
+  },
   /** Test helper */
   __reset() {
     db = seed();

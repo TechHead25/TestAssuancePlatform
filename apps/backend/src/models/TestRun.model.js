@@ -13,6 +13,8 @@ const findingSchema = new mongoose.Schema(
     ruleId: String,
     location: String,
     metadata: mongoose.Schema.Types.Mixed,
+    // Optional AI explanation, cached so repeat views cost nothing.
+    aiSuggestion: { type: { text: String, model: String, createdAt: Date }, default: undefined, _id: false },
   },
   { _id: false },
 );

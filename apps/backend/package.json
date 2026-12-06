@@ -20,6 +20,7 @@
     "browsers:install": "playwright install chromium"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@assurance/shared": "*",
     "axe-core": "^4.14.1",
     "bcryptjs": "^2.4.3",

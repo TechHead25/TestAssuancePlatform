@@ -89,6 +89,9 @@ const liveApi = {
   cancelRun: (id) => request('POST', Endpoints.cancelRun(id)),
   getStats: () => request('GET', Endpoints.stats),
   health: () => request('GET', Endpoints.health),
+  aiStatus: () => request('GET', Endpoints.aiStatus),
+  suggestFix: (runId, findingId, { refresh = false } = {}) =>
+    request('POST', `${Endpoints.suggestFix(runId, findingId)}${refresh ? '?refresh=true' : ''}`),
 };
 
 export const api = USE_MOCK ? mockApi : liveApi;

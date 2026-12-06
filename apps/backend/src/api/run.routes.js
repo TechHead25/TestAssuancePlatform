@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import { ErrorCode, RunStatus, isTerminalStatus, validateCreateRun } from '@assurance/shared';
 import { Project } from '../models/Project.model.js';
@@ -7,6 +8,7 @@ import { requireAuth, requireTester } from '../middleware/auth.middleware.js';
 import { assertSafeUrl } from '../middleware/ssrf.middleware.js';
 import { HttpError, asyncHandler, validateBody } from '../middleware/errors.js';
 import { createLogger } from '../config/logger.js';
+import { env } from '../config/env.js';
 
 const log = createLogger('runs');
 
@@ -17,8 +19,8 @@ async function loadRun(id) {
   return run;
 }
 
-/** @param {{ producer: { enqueueRun: Function } }} deps */
-export function runRoutes({ producer }) {
+/** @param {{ producer: { enqueueRun: Function }, ai?: { enabled: boolean, model: string, suggest: Function } }} deps */
+export function runRoutes({ producer, ai }) {
   const router = Router();
   router.use(requireAuth);
 
@@ -155,6 +157,45 @@ export function runRoutes({ producer }) {
         );
       }
       res.json({ run: (await loadRun(req.params.id)).toDetail() });
+    }),
+  );
+
+  // Each AI call costs money, so limit how often one user can ask for a fresh suggestion.
+  const aiLimiter = rateLimit({
+    windowMs: 60 * 60_000,
+    limit: env.isTest ? 10_000 : env.aiRateLimitMax,
+    keyGenerator: (req) => String(req.user._id),
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    handler: (_req, res) =>
+      res.status(429).json({ error: { code: ErrorCode.RATE_LIMITED, message: `AI suggestion limit reached (${env.aiRateLimitMax} per hour). Try again later.` } }),
+  });
+
+  router.post(
+    '/:id/findings/:findingId/suggest-fix',
+    requireTester,
+    asyncHandler(async (req, res, next) => {
+      if (!ai?.enabled) throw new HttpError(503, 'AI_DISABLED', 'AI suggestions are not configured on this server (no ANTHROPIC_API_KEY).');
+      const run = await loadRun(req.params.id);
+      const finding = run.findings.find((f) => f.id === req.params.findingId);
+      if (!finding) throw HttpError.notFound('Finding not found');
+      const fresh = req.query.refresh === 'true';
+      if (finding.aiSuggestion?.text && !fresh) {
+        return res.json({ suggestion: { ...finding.aiSuggestion.toObject?.() ?? finding.aiSuggestion, cached: true } });
+      }
+      // Only fresh calls count against the per-user limit.
+      aiLimiter(req, res, async (err) => {
+        if (err) return next(err);
+        try {
+          const text = await ai.suggest(finding.toObject ? finding.toObject() : finding, run);
+          const suggestion = { text, model: ai.model, createdAt: new Date() };
+          await TestRun.updateOne({ _id: run._id, 'findings.id': finding.id }, { $set: { 'findings.$.aiSuggestion': suggestion } });
+          log.info('AI suggestion generated', { runId: String(run._id), findingId: finding.id, user: req.user.email });
+          res.json({ suggestion: { ...suggestion, cached: false } });
+        } catch (e) {
+          next(e);
+        }
+      });
     }),
   );
 
