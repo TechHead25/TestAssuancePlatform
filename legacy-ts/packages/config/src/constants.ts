@@ -1,0 +1,56 @@
+export const ROLES = {
+  ADMIN: 'ADMIN',
+  ENGINEER: 'ENGINEER',
+  AUDITOR: 'AUDITOR',
+  VIEWER: 'VIEWER',
+} as const;
+
+export type UserRole = (typeof ROLES)[keyof typeof ROLES];
+
+export const PERMISSIONS = {
+  PROJECT_READ: 'project:read',
+  PROJECT_WRITE: 'project:write',
+  PROJECT_DELETE: 'project:delete',
+  SCAN_TRIGGER: 'scan:trigger',
+  SCAN_CANCEL: 'scan:cancel',
+  FINDING_READ: 'finding:read',
+  FINDING_SUPPRESS: 'finding:suppress',
+  QUALITY_GATE_MANAGE: 'quality_gate:manage',
+  USER_MANAGE: 'user:manage',
+} as const;
+
+export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
+
+export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
+  ADMIN: [
+    PERMISSIONS.PROJECT_READ,
+    PERMISSIONS.PROJECT_WRITE,
+    PERMISSIONS.PROJECT_DELETE,
+    PERMISSIONS.SCAN_TRIGGER,
+    PERMISSIONS.SCAN_CANCEL,
+    PERMISSIONS.FINDING_READ,
+    PERMISSIONS.FINDING_SUPPRESS,
+    PERMISSIONS.QUALITY_GATE_MANAGE,
+    PERMISSIONS.USER_MANAGE,
+  ],
+  ENGINEER: [
+    PERMISSIONS.PROJECT_READ,
+    PERMISSIONS.PROJECT_WRITE,
+    PERMISSIONS.SCAN_TRIGGER,
+    PERMISSIONS.SCAN_CANCEL,
+    PERMISSIONS.FINDING_READ,
+  ],
+  AUDITOR: [
+    PERMISSIONS.PROJECT_READ,
+    PERMISSIONS.FINDING_READ,
+    PERMISSIONS.FINDING_SUPPRESS,
+  ],
+  VIEWER: [
+    PERMISSIONS.PROJECT_READ,
+    PERMISSIONS.FINDING_READ,
+  ],
+};
+
+export const COOKIE_NAMES = {
+  REFRESH_TOKEN: 'assurance_rt',
+} as const;
