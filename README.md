@@ -73,7 +73,7 @@ evidence, tool hint and scan target) to an AI model and shows a tailored explana
 
 | Provider | Key | Default model | Cost |
 |---|---|---|---|
-| **Google Gemini** (Google AI Studio) | `GEMINI_API_KEY` from aistudio.google.com → *Get API key* | `gemini-3.8-flash` | Free tier (daily limits); paid tier optional |
+| **Google Gemini** (Google AI Studio) | `GEMINI_API_KEY` from aistudio.google.com → *Get API key* | `gemini-3.6-flash` | Free tier (daily limits); paid tier optional |
 | **Anthropic Claude** | `ANTHROPIC_API_KEY` from platform.claude.com | `claude-opus-5-5` | ~2–4 US cents per suggestion |
 
 - **Off unless configured:** set one key (`.env`, or the shell before `docker compose up`). The provider is picked from

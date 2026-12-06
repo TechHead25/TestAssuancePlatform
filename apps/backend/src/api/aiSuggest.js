@@ -61,7 +61,13 @@ function buildFindingBlock(finding, run) {
   );
 }
 
-export const DEFAULT_MODELS = Object.freeze({ gemini: 'gemini-3.8-flash', anthropic: 'claude-opus-5-5' });
+// gemini-3.6-flash: stable and responsive on free-tier keys (newer Flash models were observed to stall there).
+export const DEFAULT_MODELS = Object.freeze({ gemini: 'gemini-3.6-flash', anthropic: 'claude-opus-5-5' });
+
+// Give up before the reverse proxy does (nginx: 120s), so the user gets a clear message instead of a bare 504.
+const AI_TIMEOUT_MS = 90_000; // free-tier latency varies a lot (9-36s observed)
+const timeoutError = () =>
+  new HttpError(504, 'AI_TIMEOUT', 'The AI model took too long to answer. Try again, or set AI_MODEL to a faster model.');
 
 const disabledError = () =>
   new HttpError(503, 'AI_DISABLED', 'AI suggestions are not configured on this server (set GEMINI_API_KEY or ANTHROPIC_API_KEY).');
@@ -83,8 +89,9 @@ async function askClaude(client, model, userText) {
       fallbacks: 'default',
       system: SYSTEM_PROMPT,
       messages: [{ role: 'user', content: userText }],
-    });
+    }, { timeout: AI_TIMEOUT_MS, maxRetries: 0 });
   } catch (err) {
+    if (err instanceof Anthropic.APIConnectionTimeoutError) throw timeoutError();
     if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
       log.error('Claude rejected the API key', { status: err.status });
       throw new HttpError(503, 'AI_UNAVAILABLE', 'The AI service rejected the configured API key.');
@@ -117,9 +124,19 @@ async function askGemini(client, model, userText) {
       model,
       contents: userText,
       // Thinking tokens count toward maxOutputTokens, so leave generous headroom.
-      config: { systemInstruction: SYSTEM_PROMPT, maxOutputTokens: 16000 },
+      config: {
+        systemInstruction: SYSTEM_PROMPT,
+        maxOutputTokens: 16000,
+        // Low thinking keeps answers to roughly 10-20s on free-tier keys; quality is ample for a short remediation note.
+        thinkingConfig: { thinkingLevel: 'LOW' },
+        abortSignal: AbortSignal.timeout(AI_TIMEOUT_MS),
+      },
     });
   } catch (err) {
+    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+      log.warn('Gemini call timed out', { model, timeoutMs: AI_TIMEOUT_MS });
+      throw timeoutError();
+    }
     const status = err instanceof GeminiApiError ? err.status : undefined;
     const msg = String(err?.message ?? '');
     if (status === 401 || status === 403 || /API[_ ]key/i.test(msg)) {
