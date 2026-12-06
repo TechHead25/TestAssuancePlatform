@@ -1,12 +1,14 @@
 /**
- * [SHRISH] Optional "Explain & suggest fix" for a single finding, powered by Claude.
+ * [SHRISH] Optional "Explain & suggest fix" for a single finding.
  *
- * Disabled unless ANTHROPIC_API_KEY is set. Finding text comes from scanned third-party
+ * Two providers: Google Gemini (Google AI Studio key, has a free tier) or Anthropic Claude.
+ * Disabled unless GEMINI_API_KEY or ANTHROPIC_API_KEY is set. Finding text comes from scanned third-party
  * content (pages, repositories), so it is passed as clearly delimited untrusted data and
  * the model is told never to follow instructions inside it. The answer is returned as
  * plain text (Markdown) and rendered by the UI as text, never as HTML.
  */
 import Anthropic from '@anthropic-ai/sdk';
+import { ApiError as GeminiApiError, GoogleGenAI } from '@google/genai';
 import { HttpError } from '../middleware/errors.js';
 import { createLogger } from '../config/logger.js';
 
@@ -59,56 +61,108 @@ function buildFindingBlock(finding, run) {
   );
 }
 
+export const DEFAULT_MODELS = Object.freeze({ gemini: 'gemini-3.8-flash', anthropic: 'claude-opus-5-5' });
+
+const disabledError = () =>
+  new HttpError(503, 'AI_DISABLED', 'AI suggestions are not configured on this server (set GEMINI_API_KEY or ANTHROPIC_API_KEY).');
+const declinedError = () =>
+  new HttpError(422, 'AI_DECLINED', 'The AI model declined to answer for this finding. Use the tool remediation shown instead.');
+const emptyError = () => new HttpError(502, 'AI_UNAVAILABLE', 'The AI service returned an empty answer.');
+const cutOff = (text) => `${text}\n\n_(answer cut off at the length limit)_`;
+
+/** Anthropic Claude via the official SDK. */
+async function askClaude(client, model, userText) {
+  let response;
+  try {
+    response = await client.beta.messages.create({
+      model,
+      max_tokens: 16000,
+      output_config: { effort: 'medium' },
+      // On a policy decline the API retries on a suitable fallback model within the same call.
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      system: SYSTEM_PROMPT,
+      messages: [{ role: 'user', content: userText }],
+    });
+  } catch (err) {
+    if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
+      log.error('Claude rejected the API key', { status: err.status });
+      throw new HttpError(503, 'AI_UNAVAILABLE', 'The AI service rejected the configured API key.');
+    }
+    if (err instanceof Anthropic.RateLimitError) throw new HttpError(429, 'RATE_LIMITED', 'The AI service is busy. Try again in a minute.');
+    if (err instanceof Anthropic.APIError) {
+      log.error('Claude API error', { status: err.status, message: err.message });
+      throw new HttpError(502, 'AI_UNAVAILABLE', 'The AI service returned an error. Try again later.');
+    }
+    log.error('Could not reach Claude', { message: err.message });
+    throw new HttpError(502, 'AI_UNAVAILABLE', 'Could not reach the AI service.');
+  }
+  if (response.stop_reason === 'refusal') throw declinedError();
+  const text = response.content
+    .filter((b) => b.type === 'text')
+    .map((b) => b.text)
+    .join('\n')
+    .trim();
+  if (!text) throw emptyError();
+  return response.stop_reason === 'max_tokens' ? cutOff(text) : text;
+}
+
+const GEMINI_BLOCKED = new Set(['SAFETY', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'RECITATION']);
+
+/** Google Gemini (Google AI Studio key) via the official @google/genai SDK. */
+async function askGemini(client, model, userText) {
+  let response;
+  try {
+    response = await client.models.generateContent({
+      model,
+      contents: userText,
+      // Thinking tokens count toward maxOutputTokens, so leave generous headroom.
+      config: { systemInstruction: SYSTEM_PROMPT, maxOutputTokens: 16000 },
+    });
+  } catch (err) {
+    const status = err instanceof GeminiApiError ? err.status : undefined;
+    const msg = String(err?.message ?? '');
+    if (status === 401 || status === 403 || /API[_ ]key/i.test(msg)) {
+      log.error('Gemini rejected the API key', { status });
+      throw new HttpError(503, 'AI_UNAVAILABLE', 'The AI service rejected the configured API key.');
+    }
+    if (status === 429) throw new HttpError(429, 'RATE_LIMITED', 'The AI service quota is used up for now (free tier limits). Try again later.');
+    if (status === 400 && /safety|blocked|prohibited|blocklist/i.test(msg)) throw declinedError();
+    if (status) {
+      log.error('Gemini API error', { status, message: msg.slice(0, 300) });
+      throw new HttpError(502, 'AI_UNAVAILABLE', 'The AI service returned an error. Try again later.');
+    }
+    log.error('Could not reach Gemini', { message: msg.slice(0, 300) });
+    throw new HttpError(502, 'AI_UNAVAILABLE', 'Could not reach the AI service.');
+  }
+  if (response.promptFeedback?.blockReason) throw declinedError();
+  const finish = response.candidates?.[0]?.finishReason;
+  if (GEMINI_BLOCKED.has(finish)) throw declinedError();
+  const text = (response.text ?? '').trim();
+  if (!text) throw finish === 'MAX_TOKENS' ? new HttpError(502, 'AI_UNAVAILABLE', 'The AI ran out of output space before answering. Try again.') : emptyError();
+  return finish === 'MAX_TOKENS' ? cutOff(text) : text;
+}
+
 /**
- * @param {{ apiKey?: string, model: string, client?: { beta: { messages: { create: Function } } } }} opts
- *   `client` is injectable for tests.
+ * @param {{ provider?: 'gemini'|'anthropic', apiKey?: string, model?: string, client?: object }} opts
+ *   `client` (an Anthropic or GoogleGenAI-shaped object) is injectable for tests.
  */
-export function createAiSuggester({ apiKey, model, client } = {}) {
+export function createAiSuggester({ provider = 'anthropic', apiKey, model, client } = {}) {
+  if (!['gemini', 'anthropic'].includes(provider)) throw new Error(`Unknown AI provider "${provider}" (use gemini or anthropic)`);
   const enabled = Boolean(client || apiKey);
-  const anthropic = client ?? (apiKey ? new Anthropic({ apiKey }) : null);
+  const resolvedModel = model || DEFAULT_MODELS[provider];
+  let sdk = client ?? null;
+  if (!sdk && apiKey) sdk = provider === 'gemini' ? new GoogleGenAI({ apiKey }) : new Anthropic({ apiKey });
 
   return {
     enabled,
-    model,
+    provider,
+    model: resolvedModel,
     /** @returns {Promise<string>} Markdown suggestion text */
     async suggest(finding, run) {
-      if (!anthropic) throw new HttpError(503, 'AI_DISABLED', 'AI suggestions are not configured on this server (no ANTHROPIC_API_KEY).');
-      let response;
-      try {
-        response = await anthropic.beta.messages.create({
-          model,
-          max_tokens: 16000,
-          output_config: { effort: 'medium' },
-          // On a policy decline the API retries on a suitable fallback model within the same call.
-          betas: ['server-side-fallback-2026-07-01'],
-          fallbacks: 'default',
-          system: SYSTEM_PROMPT,
-          messages: [{ role: 'user', content: `Explain this finding and how to fix it.\n\n${buildFindingBlock(finding, run)}` }],
-        });
-      } catch (err) {
-        if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
-          log.error('Claude rejected the API key', { status: err.status });
-          throw new HttpError(503, 'AI_UNAVAILABLE', 'The AI service rejected the configured API key.');
-        }
-        if (err instanceof Anthropic.RateLimitError) throw new HttpError(429, 'RATE_LIMITED', 'The AI service is busy. Try again in a minute.');
-        if (err instanceof Anthropic.APIError) {
-          log.error('Claude API error', { status: err.status, message: err.message });
-          throw new HttpError(502, 'AI_UNAVAILABLE', 'The AI service returned an error. Try again later.');
-        }
-        log.error('Could not reach Claude', { message: err.message });
-        throw new HttpError(502, 'AI_UNAVAILABLE', 'Could not reach the AI service.');
-      }
-
-      if (response.stop_reason === 'refusal') {
-        throw new HttpError(422, 'AI_DECLINED', 'The AI model declined to answer for this finding. Use the tool remediation shown instead.');
-      }
-      const text = response.content
-        .filter((b) => b.type === 'text')
-        .map((b) => b.text)
-        .join('\n')
-        .trim();
-      if (!text) throw new HttpError(502, 'AI_UNAVAILABLE', 'The AI service returned an empty answer.');
-      return response.stop_reason === 'max_tokens' ? `${text}\n\n_(answer cut off at the length limit)_` : text;
+      if (!sdk) throw disabledError();
+      const userText = `Explain this finding and how to fix it.\n\n${buildFindingBlock(finding, run)}`;
+      return provider === 'gemini' ? askGemini(sdk, resolvedModel, userText) : askClaude(sdk, resolvedModel, userText);
     },
   };
 }

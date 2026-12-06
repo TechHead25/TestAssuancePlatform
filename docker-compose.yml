@@ -14,9 +14,11 @@ x-backend-env: &backend-env
   WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
   WORKER_JOB_TIMEOUT_MS: ${WORKER_JOB_TIMEOUT_MS:-300000}
   ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
-  # Optional: enables the "Explain & suggest fix" AI button (Claude). Leave empty to disable.
-  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-  AI_MODEL: ${AI_MODEL:-claude-opus-5-5}
+  # Optional: enables the "Explain & suggest fix" AI button. Set ONE key; leave both empty to disable.
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}        # Google AI Studio (free tier available)
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}  # Anthropic Claude
+  AI_PROVIDER: ${AI_PROVIDER:-}              # gemini | anthropic (default: whichever key is set)
+  AI_MODEL: ${AI_MODEL:-}                    # default gemini-3.8-flash / claude-opus-5-5
   AI_RATE_LIMIT_MAX: ${AI_RATE_LIMIT_MAX:-30}
 
 services:

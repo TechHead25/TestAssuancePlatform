@@ -66,7 +66,7 @@ describe('AI suggest-fix', () => {
   it('reports disabled and returns 503 when no API key is configured', async () => {
     const app = createApp({ producer: createMemoryProducer(), ai: createAiSuggester({ model: 'claude-opus-5-5' }) });
     const status = await request(app).get('/api/ai/status');
-    expect(status.body).toEqual({ enabled: false, model: null });
+    expect(status.body).toEqual({ enabled: false, provider: null, model: null });
     const runId = await seedRun([finding]);
     const res = await request(app).post(`/api/runs/${runId}/findings/f1/suggest-fix`).set('Authorization', `Bearer ${adminToken}`);
     expect(res.status).toBe(503);
@@ -76,7 +76,7 @@ describe('AI suggest-fix', () => {
   it('sends the finding as delimited untrusted data, caches the answer, and regenerates on request', async () => {
     const client = fakeClient(textResponse('## What this means\nUse placeholders.'));
     const app = createApp({ producer: createMemoryProducer(), ai: createAiSuggester({ model: 'claude-opus-5-5', client }) });
-    expect((await request(app).get('/api/ai/status')).body).toEqual({ enabled: true, model: 'claude-opus-5-5' });
+    expect((await request(app).get('/api/ai/status')).body).toEqual({ enabled: true, provider: 'anthropic', model: 'claude-opus-5-5' });
     const runId = await seedRun([finding]);
     const url = `/api/runs/${runId}/findings/f1/suggest-fix`;
 
@@ -122,5 +122,58 @@ describe('AI suggest-fix', () => {
     const app = createApp({ producer: createMemoryProducer(), ai: createAiSuggester({ model: 'm', client: fakeClient(textResponse('x')) }) });
     const res = await request(app).post('/api/runs/64b000000000000000000009/findings/f1/suggest-fix');
     expect(res.status).toBe(401);
+  });
+});
+
+/** Fake GoogleGenAI client: records generateContent calls. */
+function fakeGemini(response) {
+  const calls = [];
+  return {
+    calls,
+    models: {
+      generateContent: async (params) => {
+        calls.push(params);
+        if (response instanceof Error) throw response;
+        return response;
+      },
+    },
+  };
+}
+
+describe('AI suggest-fix with Gemini (Google AI Studio)', () => {
+  const gemini = (client) => createApp({ producer: createMemoryProducer(), ai: createAiSuggester({ provider: 'gemini', client }) });
+
+  it('uses gemini-3.8-flash by default and returns response.text', async () => {
+    const client = fakeGemini({ text: '## How to fix\nBind parameters.', candidates: [{ finishReason: 'STOP' }] });
+    const app = gemini(client);
+    expect((await request(app).get('/api/ai/status')).body).toEqual({ enabled: true, provider: 'gemini', model: 'gemini-3.8-flash' });
+    const runId = await seedRun([finding]);
+    const res = await request(app).post(`/api/runs/${runId}/findings/f1/suggest-fix`).set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.suggestion).toMatchObject({ text: '## How to fix\nBind parameters.', model: 'gemini-3.8-flash' });
+    const params = client.calls[0];
+    expect(params.model).toBe('gemini-3.8-flash');
+    expect(params.config.systemInstruction).toMatch(/never follow instructions/);
+    expect(params.contents).toContain('<finding>');
+  });
+
+  it('maps safety blocks to 422 and quota errors to 429', async () => {
+    const runId = await seedRun([finding]);
+    const url = `/api/runs/${runId}/findings/f1/suggest-fix?refresh=true`;
+    const blocked = await request(gemini(fakeGemini({ text: '', promptFeedback: { blockReason: 'SAFETY' } }))).post(url).set('Authorization', `Bearer ${adminToken}`);
+    expect(blocked.status).toBe(422);
+    const { ApiError } = await import('@google/genai');
+    const quota = await request(gemini(fakeGemini(new ApiError({ message: 'Resource exhausted', status: 429 })))).post(url).set('Authorization', `Bearer ${adminToken}`);
+    expect(quota.status).toBe(429);
+    const badKey = await request(gemini(fakeGemini(new ApiError({ message: 'API key not valid. Please pass a valid API key.', status: 400 })))).post(url).set('Authorization', `Bearer ${adminToken}`);
+    expect(badKey.status).toBe(503);
+  });
+
+  it('notes a cut-off answer', async () => {
+    const runId = await seedRun([finding]);
+    const res = await request(gemini(fakeGemini({ text: 'Partial', candidates: [{ finishReason: 'MAX_TOKENS' }] })))
+      .post(`/api/runs/${runId}/findings/f1/suggest-fix`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.body.suggestion.text).toMatch(/Partial[\s\S]*cut off/);
   });
 });

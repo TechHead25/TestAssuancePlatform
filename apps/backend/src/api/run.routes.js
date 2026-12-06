@@ -175,7 +175,7 @@ export function runRoutes({ producer, ai }) {
     '/:id/findings/:findingId/suggest-fix',
     requireTester,
     asyncHandler(async (req, res, next) => {
-      if (!ai?.enabled) throw new HttpError(503, 'AI_DISABLED', 'AI suggestions are not configured on this server (no ANTHROPIC_API_KEY).');
+      if (!ai?.enabled) throw new HttpError(503, 'AI_DISABLED', 'AI suggestions are not configured on this server (set GEMINI_API_KEY or ANTHROPIC_API_KEY).');
       const run = await loadRun(req.params.id);
       const finding = run.findings.find((f) => f.id === req.params.findingId);
       if (!finding) throw HttpError.notFound('Finding not found');

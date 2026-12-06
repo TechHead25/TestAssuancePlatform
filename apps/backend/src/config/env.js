@@ -39,9 +39,14 @@ export const env = Object.freeze({
   trivyBin: process.env.TRIVY_BIN ?? 'trivy',
   semgrepBin: process.env.SEMGREP_BIN ?? 'semgrep',
   authRateLimitMax: int(process.env.AUTH_RATE_LIMIT_MAX, 50),
-  /** Optional AI fix suggestions (Claude). Disabled when no API key is set. */
+  /**
+   * Optional AI fix suggestions. Provider is AI_PROVIDER, or picked from whichever key is set
+   * (Gemini first). AI_MODEL overrides the provider's default model. No key = feature disabled.
+   */
+  geminiApiKey: process.env.GEMINI_API_KEY || '',
   anthropicApiKey: process.env.ANTHROPIC_API_KEY || '',
-  aiModel: process.env.AI_MODEL || 'claude-opus-5-5',
+  aiProvider: (process.env.AI_PROVIDER || (process.env.GEMINI_API_KEY ? 'gemini' : process.env.ANTHROPIC_API_KEY ? 'anthropic' : 'gemini')).toLowerCase(),
+  aiModel: process.env.AI_MODEL || '',
   aiRateLimitMax: int(process.env.AI_RATE_LIMIT_MAX, 30), // per user per hour
 });
 

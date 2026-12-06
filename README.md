@@ -69,11 +69,19 @@ Demo logins (from `npm run seed` or mock mode):
 
 ### AI "Explain & suggest fix" (optional)
 Each finding's expanded row can show an **Explain & suggest fix** button. It sends that one finding (title, location,
-evidence, tool hint and scan target) to Claude (`claude-opus-5-5` by default) and shows a tailored explanation and fix.
-- **Off unless configured:** set `ANTHROPIC_API_KEY` (in `.env`, or the shell before `docker compose up`). With no key,
-  the button is hidden and the endpoint returns 503.
-- **Cost:** about 2–4 US cents per suggestion at $4 / $20 per million input/output tokens. Answers are cached on the
-  finding, so viewing it again is free; **Regenerate** makes a new call. Fresh calls are limited per user (`AI_RATE_LIMIT_MAX`, default 30/hour).
+evidence, tool hint and scan target) to an AI model and shows a tailored explanation and fix.
+
+| Provider | Key | Default model | Cost |
+|---|---|---|---|
+| **Google Gemini** (Google AI Studio) | `GEMINI_API_KEY` from aistudio.google.com → *Get API key* | `gemini-3.8-flash` | Free tier (daily limits); paid tier optional |
+| **Anthropic Claude** | `ANTHROPIC_API_KEY` from platform.claude.com | `claude-opus-5-5` | ~2–4 US cents per suggestion |
+
+- **Off unless configured:** set one key (`.env`, or the shell before `docker compose up`). The provider is picked from
+  whichever key is set, or forced with `AI_PROVIDER`; `AI_MODEL` overrides the model. No key: the button is hidden and the endpoint returns 503.
+- **Free-tier privacy:** on Google AI Studio's free tier, Google may use prompts and answers to improve its products,
+  and human reviewers may read them. Only use it with findings you are happy to share (public repos, test sites).
+- **Caching and limits:** answers are cached on the finding, so viewing again costs nothing; **Regenerate** makes a new call.
+  Fresh calls are limited per user (`AI_RATE_LIMIT_MAX`, default 30/hour).
 - **Safety:** finding text comes from scanned third-party content, so it's sent as delimited untrusted data and the
   answer is shown as plain text, never HTML. Gitleaks secrets are already redacted before they reach the model.
 - Endpoints: `GET /api/ai/status`, `POST /api/runs/:id/findings/:findingId/suggest-fix[?refresh=true]` (TESTER/ADMIN).

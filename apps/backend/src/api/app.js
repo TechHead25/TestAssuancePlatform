@@ -17,7 +17,14 @@ import { createAiSuggester } from './aiSuggest.js';
  * Build the Express app. Dependencies are injected so tests can use an in-memory queue.
  * @param {{ producer: { enqueueRun: Function, ping?: Function }, ai?: ReturnType<typeof createAiSuggester> }} deps
  */
-export function createApp({ producer, ai = createAiSuggester({ apiKey: env.anthropicApiKey, model: env.aiModel }) }) {
+export function createApp({
+  producer,
+  ai = createAiSuggester({
+    provider: env.aiProvider,
+    apiKey: env.aiProvider === 'gemini' ? env.geminiApiKey : env.anthropicApiKey,
+    model: env.aiModel,
+  }),
+}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -45,7 +52,7 @@ export function createApp({ producer, ai = createAiSuggester({ apiKey: env.anthr
 
   api.use('/auth', authRoutes());
   api.use('/projects', projectRoutes());
-  api.get('/ai/status', (_req, res) => res.json({ enabled: ai.enabled, model: ai.enabled ? ai.model : null }));
+  api.get('/ai/status', (_req, res) => res.json({ enabled: ai.enabled, provider: ai.enabled ? ai.provider : null, model: ai.enabled ? ai.model : null }));
   api.use('/runs', runRoutes({ producer, ai }));
   api.use('/stats', statsRoutes());
 
