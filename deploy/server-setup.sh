@@ -81,6 +81,7 @@ if [ ! -f .env ]; then
   $SUDO tee .env >/dev/null <<EOF
 NODE_ENV=production
 JWT_SECRET=$(openssl rand -hex 48)
+ZAP_API_KEY=$(openssl rand -hex 24)
 CORS_ORIGIN=https://$DOMAIN
 ALLOW_REGISTRATION=false
 WORKER_CONCURRENCY=2

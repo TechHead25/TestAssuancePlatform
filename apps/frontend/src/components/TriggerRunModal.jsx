@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Globe, ScanSearch, X } from 'lucide-react';
+import { Bug, Gauge, Globe, ScanSearch, ShieldAlert, X } from 'lucide-react';
 import { ADAPTER_LABELS, AdapterType } from '@assurance/shared';
 import { api, uuid } from '../api/client.js';
 import { Button, ErrorAlert, Field, inputClass } from './ui.jsx';
@@ -18,6 +18,14 @@ const ADAPTER_INFO = {
   [AdapterType.TRIVY]: {
     icon: ScanSearch,
     blurb: 'Scans a git repository: vulnerable dependencies (Trivy), insecure code (Semgrep) or secrets in git history (Gitleaks). Trivy also scans container images.',
+  },
+  [AdapterType.ZAP]: {
+    icon: Bug,
+    blurb: 'OWASP ZAP crawls a live website and reports web vulnerabilities. Baseline is passive; Full adds active attack checks (SQLi, XSS…).',
+  },
+  [AdapterType.K6]: {
+    icon: Gauge,
+    blurb: 'Grafana k6 sends realistic traffic and measures response times and error rates under load (capped: 50 users, 2 min).',
   },
 };
 
@@ -36,6 +44,9 @@ export default function TriggerRunModal({ open, onClose, projects, initialProjec
     checkTls: true,
   });
   const [tv, setTv] = useState({ scanner: 'trivy', scanType: 'repo', image: '', gitDepth: 500 });
+  const [zap, setZap] = useState({ mode: 'baseline', spiderMinutes: 2, activeMinutes: 5 });
+  const [k6, setK6] = useState({ vus: 5, durationSec: 30, p95ThresholdMs: 1000 });
+  const [confirmOwnership, setConfirmOwnership] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const idempotencyKey = useRef(null);
@@ -46,6 +57,7 @@ export default function TriggerRunModal({ open, onClose, projects, initialProjec
     setProjectId(pid);
     setTargetId(initialTargetId ?? projects.find((p) => p.id === pid)?.targets[0]?.id ?? '');
     setError(null);
+    setConfirmOwnership(false); // must be re-confirmed for every run
     idempotencyKey.current = uuid(); // one key per submission attempt
     // Only reset when the modal opens — `projects` is often a fresh array each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -54,14 +66,21 @@ export default function TriggerRunModal({ open, onClose, projects, initialProjec
   const project = useMemo(() => projects.find((p) => p.id === projectId), [projects, projectId]);
   if (!open) return null;
 
-  const config =
-    adapterType === AdapterType.PLAYWRIGHT
-      ? { ...pw, maxLinks: Number(pw.maxLinks) || 0 }
-      : tv.scanner === 'semgrep'
-        ? { scanner: 'semgrep' }
-        : tv.scanner === 'gitleaks'
-          ? { scanner: 'gitleaks', gitDepth: Number(tv.gitDepth) || 500 }
-          : { scanner: 'trivy', scanType: tv.scanType, ...(tv.scanType === 'image' ? { image: tv.image.trim() } : {}) };
+  // Active ZAP scans and load tests can harm a site, so they need an explicit ownership confirmation.
+  const risky = adapterType === AdapterType.K6 || (adapterType === AdapterType.ZAP && zap.mode === 'full');
+  const trivyConfig =
+    tv.scanner === 'semgrep'
+      ? { scanner: 'semgrep' }
+      : tv.scanner === 'gitleaks'
+        ? { scanner: 'gitleaks', gitDepth: Number(tv.gitDepth) || 500 }
+        : { scanner: 'trivy', scanType: tv.scanType, ...(tv.scanType === 'image' ? { image: tv.image.trim() } : {}) };
+  const config = {
+    [AdapterType.PLAYWRIGHT]: { ...pw, maxLinks: Number(pw.maxLinks) || 0 },
+    [AdapterType.TRIVY]: trivyConfig,
+    [AdapterType.ZAP]: { mode: zap.mode, spiderMinutes: Number(zap.spiderMinutes) || 2, ...(zap.mode === 'full' ? { activeMinutes: Number(zap.activeMinutes) || 5 } : {}) },
+    [AdapterType.K6]: { vus: Number(k6.vus) || 5, durationSec: Number(k6.durationSec) || 30, p95ThresholdMs: Number(k6.p95ThresholdMs) || 1000 },
+  }[adapterType];
+  if (risky && confirmOwnership) config.confirmOwnership = true;
 
   async function submit(e) {
     e.preventDefault();
@@ -177,6 +196,36 @@ export default function TriggerRunModal({ open, onClose, projects, initialProjec
                   <input type="checkbox" checked={pw.checkTls} onChange={(e) => setPw({ ...pw, checkTls: e.target.checked })} /> TLS certificate &amp; protocol
                 </label>
               </div>
+            ) : adapterType === AdapterType.ZAP ? (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Scan mode">
+                  <select className={inputClass} value={zap.mode} onChange={(e) => setZap({ ...zap, mode: e.target.value })}>
+                    <option value="baseline">Baseline (passive, safe)</option>
+                    <option value="full">Full (passive + active attacks)</option>
+                  </select>
+                </Field>
+                <Field label="Crawl time limit (minutes)">
+                  <input type="number" min="1" max="5" className={inputClass} value={zap.spiderMinutes} onChange={(e) => setZap({ ...zap, spiderMinutes: e.target.value })} />
+                </Field>
+                {zap.mode === 'full' && (
+                  <Field label="Active scan time limit (minutes)">
+                    <input type="number" min="1" max="10" className={inputClass} value={zap.activeMinutes} onChange={(e) => setZap({ ...zap, activeMinutes: e.target.value })} />
+                  </Field>
+                )}
+                <p className="self-end pb-2 text-xs text-slate-500">Target must be a website URL. Only pages under it are crawled.</p>
+              </div>
+            ) : adapterType === AdapterType.K6 ? (
+              <div className="grid gap-4 sm:grid-cols-3">
+                <Field label="Virtual users (max 50)">
+                  <input type="number" min="1" max="50" className={inputClass} value={k6.vus} onChange={(e) => setK6({ ...k6, vus: e.target.value })} />
+                </Field>
+                <Field label="Duration (s, max 120)">
+                  <input type="number" min="5" max="120" className={inputClass} value={k6.durationSec} onChange={(e) => setK6({ ...k6, durationSec: e.target.value })} />
+                </Field>
+                <Field label="p95 budget (ms)">
+                  <input type="number" min="50" max="60000" className={inputClass} value={k6.p95ThresholdMs} onChange={(e) => setK6({ ...k6, p95ThresholdMs: e.target.value })} />
+                </Field>
+              </div>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Scanner">
@@ -211,6 +260,18 @@ export default function TriggerRunModal({ open, onClose, projects, initialProjec
             )}
           </div>
 
+          {risky && (
+            <label className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="confirm-ownership">
+              <input type="checkbox" className="mt-0.5" checked={confirmOwnership} onChange={(e) => setConfirmOwnership(e.target.checked)} />
+              <span>
+                <ShieldAlert className="mr-1 inline h-4 w-4" />
+                {adapterType === AdapterType.K6
+                  ? 'A load test sends heavy traffic. '
+                  : 'An active scan sends real attack payloads (SQL injection, XSS…). '}
+                I confirm I own this target or have <b>written permission</b> to test it. Testing systems without permission can be illegal.
+              </span>
+            </label>
+          )}
           <ErrorAlert error={error} />
           <p className="font-mono text-[11px] text-slate-400">idempotencyKey: {idempotencyKey.current}</p>
         </div>
@@ -219,7 +280,7 @@ export default function TriggerRunModal({ open, onClose, projects, initialProjec
           <Button type="button" variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" loading={submitting} disabled={!targetId}>
+          <Button type="submit" loading={submitting} disabled={!targetId || (risky && !confirmOwnership)}>
             Start run
           </Button>
         </div>

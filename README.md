@@ -9,7 +9,7 @@ monorepo, and each member's code lives in that member's own folders.
 | **Parth** | React dashboard (Vite + Tailwind) | `apps/frontend/**` |
 | **Shrish** | Express REST API, JWT/RBAC, SSRF guard, idempotent scheduling, Swagger | `apps/backend/src/{api,models,middleware}/**`, `src/server.js` |
 | **Alok** | BullMQ worker, fencing tokens, heartbeats, stale-run sweeper, retries, cancellation, Docker | `apps/backend/src/worker/**`, `src/worker.js`, `docker-compose.yml`, `apps/backend/Dockerfile`, `tests/reliability/**` |
-| **Ayushman** | Playwright and Trivy/Semgrep adapters, registry, normalizer | `apps/backend/src/adapters/**`, `tests/adapters/**` |
+| **Ayushman** | Playwright, Trivy/Semgrep, ZAP and k6 adapters, registry, normalizer | `apps/backend/src/adapters/**`, `tests/adapters/**` |
 | *Frozen contract* | Shared constants, API, job and adapter contracts | `packages/shared/src/**` |
 
 `apps/backend/src/config/` holds the env, connection, logger and seed helpers that both the API and the worker use.
@@ -33,6 +33,7 @@ React UI ──HTTP/JWT──▶ Express API ──createJobPayload──▶ Red
 ```powershell
 docker compose up --build              # UI http://localhost:8080 · API docs http://localhost:4000/api/docs
 docker compose up --build --scale worker=2
+docker compose --profile zap up --build   # also start OWASP ZAP (~1-2 GB RAM)
 docker compose exec backend-api node src/config/seed.js   # demo accounts
 ```
 
@@ -66,6 +67,21 @@ Demo logins (from `npm run seed` or mock mode):
 | **TRIVY** → Trivy | Trivy | Git repo URL, or container image (`scanType: image`) | Vulnerable dependencies (CVEs), misconfigurations, secrets in current files |
 | **TRIVY** → Semgrep | Semgrep (`p/default` ruleset) | Git repo URL | Insecure code patterns (SAST): SQL injection, XSS, unsafe deserialization… |
 | **TRIVY** → Gitleaks | Gitleaks (`--redact`) | Git repo URL | Secrets anywhere in the last N commits of git history (default 500) |
+| **ZAP** → baseline | OWASP ZAP 2.17 (spider + passive rules) | Live website URL | Web vulnerabilities visible without attacking: missing CSP/anti-clickjacking, insecure cookies, info leaks, outdated JS libraries… |
+| **ZAP** → full | OWASP ZAP active scan | Live website URL | Adds attack payloads: SQL injection, XSS, path traversal, command injection… **ownership confirmation required** |
+| **K6** | Grafana k6 2.4 | Live website URL | Error rate and p95 latency under load (up to 50 virtual users, 120 s). **Ownership confirmation required** |
+
+#### OWASP ZAP and k6
+- **ZAP runs as its own container**, only when the `zap` profile is enabled (it needs ~1 GB RAM, up to 2 GB while scanning):
+  `docker compose --profile zap up -d --build`. Without it, ZAP runs fail with "OWASP ZAP is not reachable".
+  Set `ZAP_API_KEY` to a random value in production (`deploy/server-setup.sh` generates one). On a server, add
+  `COMPOSE_PROFILES=zap` to `.env` to start ZAP with the stack (use a VM with at least 4 GB RAM).
+- ZAP sits on an isolated `scanner` network (no route to MongoDB/Redis), crawls only the target URL's subtree, and skips
+  private/internal addresses. Crawl ≤ 5 min, active scan ≤ 10 min. One ZAP scan at a time per worker (ZAP keeps one session).
+- k6 sends one request per virtual user per second, blocks private IP ranges (`--blacklist-ip`), and is capped at 50 users / 120 s.
+- **Active scans and load tests can harm a site and are illegal against systems you don't own.** The Run dialog requires a
+  confirmation checkbox, and the API rejects `ZAP mode: full` and `K6` runs without `config.confirmOwnership: true` (HTTP 400).
+  Run timeouts for ZAP and k6 are derived server-side from the scan limits.
 
 ### AI "Explain & suggest fix" (optional)
 Each finding's expanded row can show an **Explain & suggest fix** button. It sends that one finding (title, location,
@@ -86,9 +102,8 @@ evidence, tool hint and scan target) to an AI model and shows a tailored explana
   answer is shown as plain text, never HTML. Gitleaks secrets are already redacted before they reach the model.
 - Endpoints: `GET /api/ai/status`, `POST /api/runs/:id/findings/:findingId/suggest-fix[?refresh=true]` (TESTER/ADMIN).
 
-The Docker image already contains all of these. For local dev, put `trivy`, `semgrep`, `gitleaks` and `git` on PATH.
-Active attack scanners (OWASP ZAP active scan, Nuclei) are deliberately not included: they send thousands of
-attack requests and are only appropriate against systems you own.
+The Docker image already contains Trivy, Semgrep, Gitleaks and k6. For local dev, put `trivy`, `semgrep`, `gitleaks`, `k6`
+and `git` on PATH. ZAP is supported through Docker Compose only (its API answers only to the `zap` hostname).
 
 ## Tests
 ```powershell

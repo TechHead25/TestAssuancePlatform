@@ -5,10 +5,14 @@
 import { AdapterError, AdapterType, ErrorCode, assertAdapter } from '@assurance/shared';
 import { PlaywrightAdapter } from './PlaywrightAdapter.js';
 import { TrivyAdapter } from './TrivyAdapter.js';
+import { ZapAdapter } from './ZapAdapter.js';
+import { K6Adapter } from './K6Adapter.js';
 
 const factories = new Map([
   [AdapterType.PLAYWRIGHT, () => new PlaywrightAdapter()],
   [AdapterType.TRIVY, () => new TrivyAdapter()],
+  [AdapterType.ZAP, () => new ZapAdapter()],
+  [AdapterType.K6, () => new K6Adapter()],
 ]);
 
 /** Register (or override) an adapter factory — e.g. a ZAP or Nuclei adapter later. */

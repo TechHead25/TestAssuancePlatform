@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
-import { ErrorCode, RunStatus, isTerminalStatus, validateCreateRun } from '@assurance/shared';
+import { AdapterType, ErrorCode, RunStatus, isTerminalStatus, validateCreateRun } from '@assurance/shared';
 import { Project } from '../models/Project.model.js';
 import { TestRun } from '../models/TestRun.model.js';
 import { requireAuth, requireTester } from '../middleware/auth.middleware.js';
@@ -11,6 +11,38 @@ import { createLogger } from '../config/logger.js';
 import { env } from '../config/env.js';
 
 const log = createLogger('runs');
+
+const MAX_RUN_TIMEOUT_MS = 20 * 60_000;
+const clampMinutes = (v, def, max) => Math.min(Math.max(Number.parseInt(v, 10) || def, 1), max);
+
+/**
+ * Server-side guardrails for the tools that can harm a target: an active ZAP scan sends attack
+ * payloads and a k6 load test generates heavy traffic, so both need an explicit ownership
+ * confirmation. Also derives a sensible job timeout and caps any client-supplied one.
+ */
+function prepareRunConfig(adapterType, config) {
+  const cfg = { ...config };
+  const risky = (adapterType === AdapterType.ZAP && cfg.mode === 'full') || adapterType === AdapterType.K6;
+  if (risky && cfg.confirmOwnership !== true) {
+    throw HttpError.badRequest(
+      adapterType === AdapterType.K6
+        ? 'Load tests require confirming you own the target or have written permission (confirmOwnership: true).'
+        : 'Active ZAP scans send attack traffic and require confirming you own the target or have written permission (confirmOwnership: true).',
+      { confirmOwnership: 'required' },
+    );
+  }
+  if (adapterType === AdapterType.ZAP) {
+    const minutes = clampMinutes(cfg.spiderMinutes, 2, 5) + (cfg.mode === 'full' ? clampMinutes(cfg.activeMinutes, 5, 10) : 0) + 3;
+    cfg.timeoutMs = minutes * 60_000;
+  } else if (adapterType === AdapterType.K6) {
+    cfg.timeoutMs = (Math.min(Math.max(Number.parseInt(cfg.durationSec, 10) || 30, 5), 120) + 120) * 1000;
+  } else if (cfg.timeoutMs != null) {
+    const t = Number(cfg.timeoutMs);
+    if (Number.isFinite(t) && t > 0) cfg.timeoutMs = Math.min(t, MAX_RUN_TIMEOUT_MS);
+    else delete cfg.timeoutMs;
+  }
+  return cfg;
+}
 
 async function loadRun(id) {
   if (!mongoose.isValidObjectId(id)) throw HttpError.notFound('Run not found');
@@ -53,7 +85,8 @@ export function runRoutes({ producer, ai }) {
     requireTester,
     validateBody(validateCreateRun),
     asyncHandler(async (req, res) => {
-      const { projectId, targetId, adapterType, config = {}, idempotencyKey } = req.body;
+      const { projectId, targetId, adapterType, idempotencyKey } = req.body;
+      const config = prepareRunConfig(adapterType, req.body.config ?? {});
 
       if (!mongoose.isValidObjectId(projectId)) throw HttpError.notFound('Project not found');
       const existing = await TestRun.findOne({ projectId, idempotencyKey }).populate('projectId', 'name');

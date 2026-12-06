@@ -226,3 +226,44 @@ describe('idempotent runs & cancellation', () => {
     expect(docs.status).toBe(200);
   });
 });
+
+describe('ZAP / k6 run guardrails', () => {
+  let tester;
+  let project;
+  beforeEach(async () => {
+    const admin = await register('admin@x.test');
+    tester = await register('tester@x.test');
+    const res = await request(app)
+      .post('/api/projects')
+      .set('Authorization', `Bearer ${admin.token}`)
+      .send({ name: 'Shop', targets: ['https://shop.public.test'] });
+    project = res.body.project;
+  });
+  const post = (adapterType, config) =>
+    request(app)
+      .post('/api/runs')
+      .set('Authorization', `Bearer ${tester.token}`)
+      .send({ projectId: project.id, targetId: project.targets[0].id, adapterType, idempotencyKey: crypto.randomUUID(), config });
+
+  it('rejects k6 and active ZAP without ownership confirmation', async () => {
+    for (const [type, config] of [[AdapterType.K6, { vus: 5 }], [AdapterType.ZAP, { mode: 'full' }]]) {
+      const res = await post(type, config);
+      expect(res.status).toBe(400);
+      expect(res.body.error.details).toMatchObject({ confirmOwnership: 'required' });
+    }
+    expect(producer.jobs ?? []).toHaveLength(0);
+  });
+
+  it('allows a ZAP baseline without confirmation and derives run timeouts server-side', async () => {
+    const zap = await post(AdapterType.ZAP, { mode: 'baseline', spiderMinutes: 2, timeoutMs: 1 });
+    expect(zap.status).toBe(201);
+    expect((await TestRun.findById(zap.body.run.id)).config.timeoutMs).toBe(5 * 60_000);
+
+    const k6 = await post(AdapterType.K6, { confirmOwnership: true, durationSec: 30 });
+    expect(k6.status).toBe(201);
+    expect((await TestRun.findById(k6.body.run.id)).config.timeoutMs).toBe(150_000);
+
+    const pw = await post(AdapterType.PLAYWRIGHT, { timeoutMs: 24 * 3_600_000 });
+    expect((await TestRun.findById(pw.body.run.id)).config.timeoutMs).toBe(20 * 60_000);
+  });
+});

@@ -49,11 +49,16 @@ export function canTransition(from, to) {
 export const AdapterType = Object.freeze({
   PLAYWRIGHT: 'PLAYWRIGHT',
   TRIVY: 'TRIVY',
+  // Added (additive): OWASP ZAP web vulnerability scanning and Grafana k6 load testing.
+  ZAP: 'ZAP',
+  K6: 'K6',
 });
 
 export const ADAPTER_LABELS = Object.freeze({
   [AdapterType.PLAYWRIGHT]: 'Playwright browser check (+ axe accessibility, cookies, TLS)',
   [AdapterType.TRIVY]: 'Code & dependency scan (Trivy / Semgrep / Gitleaks)',
+  [AdapterType.ZAP]: 'OWASP ZAP web vulnerability scan (DAST)',
+  [AdapterType.K6]: 'k6 load & performance test',
 });
 
 /** Normalized severity levels, most severe first. */
@@ -88,6 +93,8 @@ export const FindingCategory = Object.freeze({
   // Added (additive, backwards compatible): axe-core WCAG checks and TLS certificate/protocol checks.
   ACCESSIBILITY: 'ACCESSIBILITY',
   TLS: 'TLS',
+  WEB_VULNERABILITY: 'WEB_VULNERABILITY',
+  PERFORMANCE: 'PERFORMANCE',
 });
 
 /** User roles for RBAC. */

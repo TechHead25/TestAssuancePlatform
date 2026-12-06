@@ -20,6 +20,9 @@ x-backend-env: &backend-env
   AI_PROVIDER: ${AI_PROVIDER:-}              # gemini | anthropic (default: whichever key is set)
   AI_MODEL: ${AI_MODEL:-}                    # default gemini-3.6-flash / claude-opus-5-5
   AI_RATE_LIMIT_MAX: ${AI_RATE_LIMIT_MAX:-30}
+  # OWASP ZAP (only used when the "zap" profile is running)
+  ZAP_URL: http://zap:8090
+  ZAP_API_KEY: ${ZAP_API_KEY:-change-me-zap-api-key}
 
 services:
   mongodb:
@@ -61,14 +64,48 @@ services:
     command: ["node", "src/worker.js"]
     environment: *backend-env
     shm_size: 1gb # Chromium needs a larger /dev/shm
+    networks: [default, scanner]
     depends_on:
       backend-api: { condition: service_started }
+
+  # OWASP ZAP daemon for the ZAP engine. Optional (≈1 GB RAM): start with
+  #   docker compose --profile zap up -d
+  # It sits ONLY on the "scanner" network, so pages it crawls can't make it reach MongoDB or Redis.
+  zap:
+    image: zaproxy/zap-stable:2.17.1
+    profiles: ["zap"]
+    restart: unless-stopped
+    command:
+      - zap.sh
+      - -daemon
+      - -host
+      - 0.0.0.0
+      - -port
+      - "8090"
+      - -config
+      - api.key=${ZAP_API_KEY:-change-me-zap-api-key}
+      - -config
+      - api.addrs.addr.name=.*
+      - -config
+      - api.addrs.addr.regex=true
+    mem_limit: 2g
+    networks: [scanner]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs -H 'X-ZAP-API-Key: ${ZAP_API_KEY:-change-me-zap-api-key}' http://127.0.0.1:8090/JSON/core/view/version/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
 
   frontend:
     build: { context: ., dockerfile: apps/frontend/Dockerfile }
     restart: unless-stopped
     ports: ["${WEB_HOST_PORT:-8080}:80"]
     depends_on: [backend-api]
+
+networks:
+  default:
+  scanner: # worker <-> ZAP only
 
 volumes:
   mongo_data:
