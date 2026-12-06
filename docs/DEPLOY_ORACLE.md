@@ -56,7 +56,7 @@ ssh ubuntu@YOUR_PUBLIC_IP
 ```
 Then on the server:
 ```bash
-curl -fsSL https://raw.githubusercontent.com/TechHead25/TestAssuancePlatform/main/deploy/oracle-setup.sh -o setup.sh
+curl -fsSL https://raw.githubusercontent.com/TechHead25/TestAssuancePlatform/main/deploy/server-setup.sh -o setup.sh
 bash setup.sh
 ```
 The script:
@@ -94,7 +94,7 @@ sudo docker compose exec backend-api node src/config/create-user.js --email part
 ## Everyday commands (on the server)
 | Task | Command |
 |---|---|
-| Deploy the latest code from GitHub | `bash /opt/assurance/deploy/oracle-setup.sh` (add your domain if you used one) |
+| Deploy the latest code from GitHub | `bash /opt/assurance/deploy/server-setup.sh` (add your domain if you used one) |
 | Logs | `cd /opt/assurance && sudo docker compose logs -f worker backend-api` |
 | Status | `cd /opt/assurance && sudo docker compose ps` |
 | Restart | `cd /opt/assurance && sudo docker compose restart` |

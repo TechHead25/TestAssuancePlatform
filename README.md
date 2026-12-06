@@ -26,7 +26,8 @@ React UI ──HTTP/JWT──▶ Express API ──createJobPayload──▶ Red
 
 ## Run it
 
-> **Deploying live?** See [docs/DEPLOY_ORACLE.md](docs/DEPLOY_ORACLE.md): a free Oracle Cloud ARM server, set up with a one-command script and automatic HTTPS.
+> **Deploying live?** `deploy/server-setup.sh` sets up any fresh Ubuntu 24.04 server in one command, with automatic HTTPS.
+> Guides: [Azure for Students](docs/DEPLOY_AZURE.md) (no credit card) · [Oracle Cloud Always Free](docs/DEPLOY_ORACLE.md).
 
 ### Option A: full stack in Docker (recommended)
 ```powershell

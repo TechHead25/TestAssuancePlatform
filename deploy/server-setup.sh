@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# One-shot installer for an Oracle Cloud "Always Free" Ampere (ARM) Ubuntu 24.04 VM.
+# One-shot installer for a fresh Ubuntu 24.04 server (Azure, Oracle Cloud, or any VPS;
+# x86-64 or ARM64).
 #
-#   curl -fsSL https://raw.githubusercontent.com/TechHead25/TestAssuancePlatform/main/deploy/oracle-setup.sh -o setup.sh
+#   curl -fsSL https://raw.githubusercontent.com/TechHead25/TestAssuancePlatform/main/deploy/server-setup.sh -o setup.sh
 #   bash setup.sh                      # free https://<ip>.sslip.io address, no domain needed
 #   bash setup.sh assurance.example.com   # or your own domain (A record → this server's IP)
 #
@@ -38,8 +39,9 @@ if ! swapon --show | grep -q .; then
   echo '/swapfile none swap sw 0 0' | $SUDO tee -a /etc/fstab >/dev/null
 fi
 
-# --- 3. Oracle's host firewall: open 80/443 ----------------------------------
+# --- 3. Host firewall: open 80/443 -------------------------------------------
 # Oracle Ubuntu images ship iptables rules ending in a REJECT; insert ACCEPTs before it.
+# On Azure/other clouds the chain is open and this is a harmless no-op.
 log "Opening ports 80 and 443 in iptables"
 for port in 80 443; do
   if ! $SUDO iptables -C INPUT -p tcp -m state --state NEW --dport "$port" -j ACCEPT 2>/dev/null; then
@@ -90,7 +92,7 @@ fi
 $SUDO cp deploy/docker-compose.prod.yml docker-compose.override.yml
 
 # --- 7. Build & start ---------------------------------------------------------
-log "Building and starting containers (first build takes ~10 minutes on ARM)"
+log "Building and starting containers (first build takes ~10 minutes)"
 $DC up -d --build
 
 log "Waiting for the API to become healthy"
@@ -128,7 +130,7 @@ cat <<EOF
  2. Add teammates:
     cd $APP_DIR && $DC exec backend-api node src/config/create-user.js \\
         --email friend@example.com --name "Friend" --role TESTER
- 3. Update later:  bash $APP_DIR/deploy/oracle-setup.sh $DOMAIN_ARG
+ 3. Update later:  bash $APP_DIR/deploy/server-setup.sh $DOMAIN_ARG
  4. Logs:          cd $APP_DIR && $DC logs -f worker backend-api
 ────────────────────────────────────────────────────────────────────
 EOF
