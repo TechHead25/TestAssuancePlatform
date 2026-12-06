@@ -11,8 +11,13 @@
  *   checkLinks?: boolean = true,
  *   maxLinks?: number = 25,
  *   checkSecurityHeaders?: boolean = true,
+ *   checkAccessibility?: boolean = true,   (axe-core WCAG 2.x A/AA rules)
+ *   checkCookies?: boolean = true,         (Secure / HttpOnly / SameSite on first-party cookies)
+ *   checkTls?: boolean = true,             (certificate expiry, outdated protocol)
  * }
  */
+import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import {
   AdapterError,
   AdapterType,
@@ -25,11 +30,20 @@ import {
 import {
   brokenLinkFinding,
   consoleErrorFinding,
+  cookieFindings,
+  normalizeAxeResults,
+  tlsFindings,
   httpErrorFinding,
   pageErrorFinding,
   requestFailedFinding,
   securityHeaderFindings,
 } from './normalizer.js';
+
+let axeSource;
+async function loadAxe() {
+  axeSource ??= await fs.readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+  return axeSource;
+}
 
 const TRANSIENT_NET = /net::ERR_(CONNECTION_(RESET|REFUSED|CLOSED|TIMED_OUT)|TIMED_OUT|NETWORK_CHANGED|INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|ADDRESS_UNREACHABLE)/;
 
@@ -66,6 +80,9 @@ export class PlaywrightAdapter {
       checkLinks: true,
       maxLinks: 25,
       checkSecurityHeaders: true,
+      checkAccessibility: true,
+      checkCookies: true,
+      checkTls: true,
       ...config,
     };
     if (signal?.aborted) throw createAbortError();
@@ -156,6 +173,29 @@ export class PlaywrightAdapter {
 
       if (cfg.checkSecurityHeaders && response) {
         for (const f of securityHeaderFindings({ url: finalUrl, headers: await response.allHeaders() })) add(`hdr:${f.ruleId}`, f);
+      }
+      if (cfg.checkTls && response) {
+        const details = await response.securityDetails().catch(() => null);
+        for (const f of tlsFindings({ url: finalUrl, details })) add(`tls:${f.ruleId}`, f);
+      }
+      if (cfg.checkCookies) {
+        for (const f of cookieFindings({ url: finalUrl, cookies: await context.cookies(finalUrl) })) add(`cookie:${f.title}`, f);
+      }
+      if (cfg.checkAccessibility) {
+        try {
+          // page.evaluate runs through the DevTools protocol, so the page's own CSP cannot block the injected script.
+          await page.evaluate(await loadAxe());
+          const results = await page.evaluate(() =>
+            // eslint-disable-next-line no-undef
+            window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] }, resultTypes: ['violations'] }),
+          );
+          const a11y = normalizeAxeResults(results, finalUrl);
+          for (const f of a11y) add(`a11y:${f.ruleId}`, f);
+          log('info', `Accessibility (axe-core): ${a11y.length} WCAG rule(s) violated`);
+        } catch (err) {
+          if (signal?.aborted) throw createAbortError();
+          log('warn', `Accessibility check skipped: ${err.message.split('\n')[0]}`);
+        }
       }
 
       // Broken images on the rendered page.

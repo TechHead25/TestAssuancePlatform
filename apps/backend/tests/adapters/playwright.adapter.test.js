@@ -22,7 +22,7 @@ let base;
 beforeAll(async () => {
   server = http.createServer((req, res) => {
     if (req.url === '/') {
-      res.writeHead(200, { 'content-type': 'text/html' });
+      res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'sid=abc123; Path=/' });
       res.end(`<!doctype html><html><head><title>Fixture Shop</title></head><body>
         <h1>Shop</h1>
         <img src="/missing.png" alt="broken">
@@ -66,6 +66,9 @@ describe.skipIf(!chromiumAvailable)('PlaywrightAdapter (real Chromium)', () => {
     expect(cats).toContain(FindingCategory.CONSOLE_ERROR);
     expect(cats).toContain(FindingCategory.BROKEN_LINK); // /gone
     expect(cats).toContain(FindingCategory.SECURITY_HEADER);
+    expect(cats).toContain(FindingCategory.ACCESSIBILITY); // <html> has no lang attribute
+    expect(findings.some((f) => f.ruleId === 'axe:html-has-lang')).toBe(true);
+    expect(findings.some((f) => f.ruleId === 'cookie:flags' && f.title.includes('"sid"'))).toBe(true);
     expect(findings.some((f) => f.title.includes('/gone'))).toBe(true);
     expect(findings.some((f) => f.title.includes('/ok'))).toBe(false);
     expect(findings.at(-1).ruleId).toBe('summary');

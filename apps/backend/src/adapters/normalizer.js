@@ -262,3 +262,151 @@ export function securityHeaderFindings({ url, headers }) {
   }
   return findings;
 }
+
+// ---------------------------------------------------------------------------
+// Gitleaks (secrets across git history)
+// ---------------------------------------------------------------------------
+
+/** @param {Array} report Gitleaks `--report-format json` output (run with --redact) */
+export function normalizeGitleaksReport(report) {
+  const leaks = Array.isArray(report) ? report : [];
+  return leaks.map((l) => {
+    const commit = l.Commit ? String(l.Commit).slice(0, 12) : '';
+    return createNormalizedFinding({
+      toolName: 'gitleaks',
+      category: FindingCategory.SECRET,
+      severity: Severity.HIGH,
+      ruleId: l.RuleID,
+      title: `Secret in git history: ${l.Description ?? l.RuleID}`,
+      location: `${l.File ?? '?'}:${l.StartLine ?? '?'}${commit ? ` @ ${commit}` : ''}`,
+      evidence: [
+        l.Match ? `Match (redacted): ${String(l.Match).slice(0, 300)}` : '',
+        commit ? `Commit: ${commit}${l.Date ? ` (${l.Date})` : ''}` : '',
+        l.Author ? `Author: ${l.Author}` : '',
+        l.Entropy ? `Entropy: ${Number(l.Entropy).toFixed(2)}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      remediation:
+        'Treat the credential as compromised: revoke and rotate it now. Deleting the file is not enough because the secret stays in git history. ' +
+        'Rewrite history (git filter-repo / BFG) if the repo is public, and load secrets from a secret manager or environment variables.',
+      metadata: { fingerprint: l.Fingerprint, tags: l.Tags },
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// axe-core accessibility (WCAG)
+// ---------------------------------------------------------------------------
+
+const AXE_SEVERITY = { critical: Severity.HIGH, serious: Severity.MEDIUM, moderate: Severity.LOW, minor: Severity.INFO };
+
+/** @param {{ violations?: Array }} results axe.run() results; one finding per violated rule. */
+export function normalizeAxeResults(results, url) {
+  return (results?.violations ?? []).map((v) => {
+    const nodes = v.nodes ?? [];
+    const examples = nodes
+      .slice(0, 3)
+      .map((n) => `• ${[].concat(n.target ?? []).join(' ')}\n  ${String(n.html ?? '').slice(0, 200)}`)
+      .join('\n');
+    const wcag = (v.tags ?? []).filter((t) => /^wcag\d/.test(t)).join(', ');
+    return createNormalizedFinding({
+      toolName: 'axe-core',
+      category: FindingCategory.ACCESSIBILITY,
+      severity: AXE_SEVERITY[v.impact] ?? Severity.LOW,
+      ruleId: `axe:${v.id}`,
+      title: `Accessibility: ${v.help} (${nodes.length} element${nodes.length === 1 ? '' : 's'})`,
+      location: url,
+      evidence: [v.description, wcag ? `WCAG: ${wcag}` : '', `Impact: ${v.impact ?? 'unknown'}`, examples].filter(Boolean).join('\n'),
+      remediation: `${nodes[0]?.failureSummary ?? v.help}${v.helpUrl ? `\n\nGuide: ${v.helpUrl}` : ''}`,
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Cookies and TLS
+// ---------------------------------------------------------------------------
+
+/** Flag first-party cookies missing Secure / HttpOnly / SameSite. */
+export function cookieFindings({ url, cookies }) {
+  const isHttps = url.startsWith('https:');
+  let host = '';
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    /* ignore */
+  }
+  const findings = [];
+  for (const c of cookies ?? []) {
+    const domain = String(c.domain ?? '').replace(/^\./, '');
+    if (host && domain && !(host === domain || host.endsWith(`.${domain}`))) continue; // third-party
+    const missing = [];
+    if (isHttps && !c.secure) missing.push('Secure');
+    if (!c.httpOnly) missing.push('HttpOnly');
+    if (!c.sameSite || c.sameSite === 'None') missing.push(c.sameSite === 'None' ? 'SameSite (set to None)' : 'SameSite');
+    if (!missing.length) continue;
+    findings.push(
+      createNormalizedFinding({
+        toolName: 'playwright',
+        category: FindingCategory.SECURITY_HEADER,
+        severity: missing.includes('Secure') ? Severity.MEDIUM : Severity.LOW,
+        ruleId: 'cookie:flags',
+        title: `Cookie "${c.name}" is missing ${missing.join(', ')}`,
+        location: url,
+        evidence: `Cookie: ${c.name}\nDomain: ${c.domain}  Path: ${c.path}\nSecure: ${c.secure}  HttpOnly: ${c.httpOnly}  SameSite: ${c.sameSite ?? '(not set)'}`,
+        remediation:
+          'Set cookies with Secure (HTTPS only), HttpOnly (not readable by JavaScript, unless the script genuinely needs it) and SameSite=Lax or Strict to reduce session theft and CSRF risk.',
+      }),
+    );
+  }
+  return findings;
+}
+
+/**
+ * Certificate expiry and protocol version from Playwright's response.securityDetails().
+ * @param {{ url: string, details: { protocol?: string, subjectName?: string, issuer?: string, validFrom?: number, validTo?: number } | null, now?: number }} p
+ */
+export function tlsFindings({ url, details, now = Date.now() }) {
+  if (!details || !url.startsWith('https:')) return [];
+  const findings = [];
+  const evidence = [
+    `Subject: ${details.subjectName ?? '?'}`,
+    `Issuer: ${details.issuer ?? '?'}`,
+    `Protocol: ${details.protocol ?? '?'}`,
+    details.validTo ? `Valid until: ${new Date(details.validTo * 1000).toISOString()}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  if (details.validTo) {
+    const days = Math.floor((details.validTo * 1000 - now) / 86_400_000);
+    if (days < 30) {
+      findings.push(
+        createNormalizedFinding({
+          toolName: 'playwright',
+          category: FindingCategory.TLS,
+          severity: days < 0 ? Severity.CRITICAL : days < 14 ? Severity.HIGH : Severity.MEDIUM,
+          ruleId: 'tls:cert-expiry',
+          title: days < 0 ? 'TLS certificate has expired' : `TLS certificate expires in ${days} day(s)`,
+          location: url,
+          evidence,
+          remediation: 'Renew the certificate and automate renewal (e.g. ACME / Let\'s Encrypt with auto-renew).',
+        }),
+      );
+    }
+  }
+  if (/TLS 1\.[01]\b|SSL/i.test(details.protocol ?? '')) {
+    findings.push(
+      createNormalizedFinding({
+        toolName: 'playwright',
+        category: FindingCategory.TLS,
+        severity: Severity.MEDIUM,
+        ruleId: 'tls:old-protocol',
+        title: `Outdated TLS protocol negotiated: ${details.protocol}`,
+        location: url,
+        evidence,
+        remediation: 'Disable TLS 1.0/1.1 on the server and allow only TLS 1.2 and 1.3.',
+      }),
+    );
+  }
+  return findings;
+}

@@ -52,8 +52,8 @@ export const AdapterType = Object.freeze({
 });
 
 export const ADAPTER_LABELS = Object.freeze({
-  [AdapterType.PLAYWRIGHT]: 'Playwright functional browser check',
-  [AdapterType.TRIVY]: 'Trivy / Semgrep security scan',
+  [AdapterType.PLAYWRIGHT]: 'Playwright browser check (+ axe accessibility, cookies, TLS)',
+  [AdapterType.TRIVY]: 'Code & dependency scan (Trivy / Semgrep / Gitleaks)',
 });
 
 /** Normalized severity levels, most severe first. */
@@ -85,6 +85,9 @@ export const FindingCategory = Object.freeze({
   MISCONFIGURATION: 'MISCONFIGURATION',
   SECRET: 'SECRET',
   CODE_ISSUE: 'CODE_ISSUE',
+  // Added (additive, backwards compatible): axe-core WCAG checks and TLS certificate/protocol checks.
+  ACCESSIBILITY: 'ACCESSIBILITY',
+  TLS: 'TLS',
 });
 
 /** User roles for RBAC. */

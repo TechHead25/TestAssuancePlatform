@@ -11,8 +11,14 @@ import { api, uuid } from '../api/client.js';
 import { Button, ErrorAlert, Field, inputClass } from './ui.jsx';
 
 const ADAPTER_INFO = {
-  [AdapterType.PLAYWRIGHT]: { icon: Globe, blurb: 'Headless Chromium: HTTP errors, JS & console errors, broken links/images, security headers.' },
-  [AdapterType.TRIVY]: { icon: ScanSearch, blurb: 'Trivy (or Semgrep) CLI: CVEs, misconfigurations and secrets in a git repository or container image.' },
+  [AdapterType.PLAYWRIGHT]: {
+    icon: Globe,
+    blurb: 'Headless Chromium on a live website: HTTP/JS errors, broken links, security headers, cookies, TLS and WCAG accessibility (axe-core).',
+  },
+  [AdapterType.TRIVY]: {
+    icon: ScanSearch,
+    blurb: 'Scans a git repository: vulnerable dependencies (Trivy), insecure code (Semgrep) or secrets in git history (Gitleaks). Trivy also scans container images.',
+  },
 };
 
 export default function TriggerRunModal({ open, onClose, projects, initialProjectId, initialTargetId }) {
@@ -20,8 +26,16 @@ export default function TriggerRunModal({ open, onClose, projects, initialProjec
   const [projectId, setProjectId] = useState('');
   const [targetId, setTargetId] = useState('');
   const [adapterType, setAdapterType] = useState(AdapterType.PLAYWRIGHT);
-  const [pw, setPw] = useState({ checkLinks: true, maxLinks: 25, waitUntil: 'load', checkSecurityHeaders: true });
-  const [tv, setTv] = useState({ scanner: 'trivy', scanType: 'repo', image: '' });
+  const [pw, setPw] = useState({
+    checkLinks: true,
+    maxLinks: 25,
+    waitUntil: 'load',
+    checkSecurityHeaders: true,
+    checkAccessibility: true,
+    checkCookies: true,
+    checkTls: true,
+  });
+  const [tv, setTv] = useState({ scanner: 'trivy', scanType: 'repo', image: '', gitDepth: 500 });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const idempotencyKey = useRef(null);
@@ -45,7 +59,9 @@ export default function TriggerRunModal({ open, onClose, projects, initialProjec
       ? { ...pw, maxLinks: Number(pw.maxLinks) || 0 }
       : tv.scanner === 'semgrep'
         ? { scanner: 'semgrep' }
-        : { scanner: 'trivy', scanType: tv.scanType, ...(tv.scanType === 'image' ? { image: tv.image.trim() } : {}) };
+        : tv.scanner === 'gitleaks'
+          ? { scanner: 'gitleaks', gitDepth: Number(tv.gitDepth) || 500 }
+          : { scanner: 'trivy', scanType: tv.scanType, ...(tv.scanType === 'image' ? { image: tv.image.trim() } : {}) };
 
   async function submit(e) {
     e.preventDefault();
@@ -151,15 +167,31 @@ export default function TriggerRunModal({ open, onClose, projects, initialProjec
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" checked={pw.checkSecurityHeaders} onChange={(e) => setPw({ ...pw, checkSecurityHeaders: e.target.checked })} /> Check security headers
                 </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={pw.checkAccessibility} onChange={(e) => setPw({ ...pw, checkAccessibility: e.target.checked })} /> Accessibility (axe-core WCAG)
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={pw.checkCookies} onChange={(e) => setPw({ ...pw, checkCookies: e.target.checked })} /> Cookie security flags
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={pw.checkTls} onChange={(e) => setPw({ ...pw, checkTls: e.target.checked })} /> TLS certificate &amp; protocol
+                </label>
               </div>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Scanner">
                   <select className={inputClass} value={tv.scanner} onChange={(e) => setTv({ ...tv, scanner: e.target.value })}>
-                    <option value="trivy">Trivy</option>
-                    <option value="semgrep">Semgrep (SAST)</option>
+                    <option value="trivy">Trivy (dependencies, misconfig, secrets)</option>
+                    <option value="semgrep">Semgrep (SAST: insecure code)</option>
+                    <option value="gitleaks">Gitleaks (secrets in git history)</option>
                   </select>
                 </Field>
+                {tv.scanner !== 'trivy' && <p className="self-end pb-2 text-xs text-slate-500">Target URL must be a git repository</p>}
+                {tv.scanner === 'gitleaks' && (
+                  <Field label="Commits of history to scan">
+                    <input type="number" min="1" max="5000" className={inputClass} value={tv.gitDepth} onChange={(e) => setTv({ ...tv, gitDepth: e.target.value })} />
+                  </Field>
+                )}
                 {tv.scanner === 'trivy' && (
                   <Field label="Scan type" hint={tv.scanType === 'repo' ? 'Target URL must be a git repository' : undefined}>
                     <select className={inputClass} value={tv.scanType} onChange={(e) => setTv({ ...tv, scanType: e.target.value })}>

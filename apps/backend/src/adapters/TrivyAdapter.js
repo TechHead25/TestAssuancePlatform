@@ -1,12 +1,13 @@
 /**
- * [AYUSHMAN] Security scanner adapter — spawns the real Trivy (or Semgrep) CLI.
+ * [AYUSHMAN] Code & dependency scanner adapter — spawns the real Trivy, Semgrep or Gitleaks CLI.
  *
  * config: {
- *   scanner?:  'trivy' | 'semgrep'          (default 'trivy')
+ *   scanner?:  'trivy' | 'semgrep' | 'gitleaks'   (default 'trivy')
  *   scanType?: 'repo' | 'image'             (trivy only, default 'repo')
  *   image?:    string                       (required when scanType = 'image', e.g. 'nginx:1.25')
  *   severities?: string[]                   (trivy --severity filter, default all)
- *   semgrepConfig?: string                  (default 'auto')
+ *   semgrepConfig?: string                  (default 'p/default'; registry rulesets work with metrics off)
+ *   gitDepth?: number                       (gitleaks: commits of history to scan, default 500, max 5000)
  * }
  *
  * For 'repo' scans the run's target URL must be a public git repository URL
@@ -18,7 +19,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { AdapterError, AdapterType, ErrorCode, createAbortError } from '@assurance/shared';
-import { normalizeSemgrepReport, normalizeTrivyReport } from './normalizer.js';
+import { normalizeGitleaksReport, normalizeSemgrepReport, normalizeTrivyReport } from './normalizer.js';
 
 const MAX_OUTPUT = 64 * 1024 * 1024;
 const TRANSIENT_STDERR = /(i\/o timeout|TLS handshake timeout|connection reset|TOOMANYREQUESTS|rate limit|temporary failure|503 Service|EOF|context deadline exceeded|Could not resolve host)/i;
@@ -81,9 +82,16 @@ function parseJson(stdout, tool) {
 export class TrivyAdapter {
   type = AdapterType.TRIVY;
 
-  constructor({ trivyBin = process.env.TRIVY_BIN || 'trivy', semgrepBin = process.env.SEMGREP_BIN || 'semgrep', gitBin = 'git', spawn = nodeSpawn } = {}) {
+  constructor({
+    trivyBin = process.env.TRIVY_BIN || 'trivy',
+    semgrepBin = process.env.SEMGREP_BIN || 'semgrep',
+    gitleaksBin = process.env.GITLEAKS_BIN || 'gitleaks',
+    gitBin = 'git',
+    spawn = nodeSpawn,
+  } = {}) {
     this.trivyBin = trivyBin;
     this.semgrepBin = semgrepBin;
+    this.gitleaksBin = gitleaksBin;
     this.gitBin = gitBin;
     this.spawn = spawn;
   }
@@ -112,6 +120,7 @@ export class TrivyAdapter {
   async execute({ targetUrl, config = {}, signal, log = () => {} }) {
     const scanner = config.scanner ?? 'trivy';
     if (scanner === 'semgrep') return this.#semgrep({ targetUrl, config, signal, log });
+    if (scanner === 'gitleaks') return this.#gitleaks({ targetUrl, config, signal, log });
     if (scanner !== 'trivy') throw new AdapterError(`Unknown scanner "${scanner}"`, { code: ErrorCode.VALIDATION_ERROR });
 
     const args = this.buildTrivyArgs(targetUrl, config);
@@ -122,19 +131,28 @@ export class TrivyAdapter {
     return findings;
   }
 
-  async #semgrep({ targetUrl, config, signal, log }) {
+  /** Clone targetUrl into a fresh temp dir, run fn(dir), always clean up. */
+  async #withClone({ targetUrl, depth, signal, log }, fn) {
     if (String(targetUrl).startsWith('-')) throw new AdapterError('Invalid repository URL', { code: ErrorCode.VALIDATION_ERROR });
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'assurance-semgrep-'));
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'assurance-clone-'));
     try {
-      log('info', `Cloning ${targetUrl} (depth 1)`);
-      await runCommand(this.gitBin, ['clone', '--depth', '1', '--', targetUrl, dir], {
+      log('info', `Cloning ${targetUrl} (depth ${depth})`);
+      await runCommand(this.gitBin, ['clone', '--quiet', '--depth', String(depth), '--', targetUrl, dir], {
         signal,
         spawn: this.spawn,
         env: { GIT_TERMINAL_PROMPT: '0' },
       });
-      const cfg = config.semgrepConfig ?? 'auto';
-      if (!/^[\w./:@-]+$/.test(cfg) || cfg.startsWith('-')) throw new AdapterError('Invalid semgrepConfig', { code: ErrorCode.VALIDATION_ERROR });
-      const args = ['scan', '--config', cfg, '--json', '--metrics', 'off', '--quiet', dir];
+      return await fn(dir);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  async #semgrep({ targetUrl, config, signal, log }) {
+    const cfg = config.semgrepConfig ?? 'p/default';
+    if (!/^[\w./:@-]+$/.test(cfg) || cfg.startsWith('-')) throw new AdapterError('Invalid semgrepConfig', { code: ErrorCode.VALIDATION_ERROR });
+    return this.#withClone({ targetUrl, depth: 1, signal, log }, async (dir) => {
+      const args = ['scan', '--config', cfg, '--json', '--metrics', 'off', '--quiet', '--disable-version-check', dir];
       log('info', `Running: ${this.semgrepBin} ${args.join(' ')}`);
       // semgrep exits 1 when findings exist
       const { stdout } = await runCommand(this.semgrepBin, args, { signal, spawn: this.spawn, okExitCodes: [0, 1] });
@@ -143,8 +161,34 @@ export class TrivyAdapter {
       const findings = normalizeSemgrepReport(report);
       log('info', `Semgrep reported ${findings.length} finding(s)`);
       return findings;
-    } finally {
-      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
-    }
+    });
+  }
+
+  async #gitleaks({ targetUrl, config, signal, log }) {
+    const depth = Math.min(Math.max(Number.parseInt(config.gitDepth, 10) || 500, 1), 5000);
+    return this.#withClone({ targetUrl, depth, signal, log }, async (dir) => {
+      const reportPath = path.join(os.tmpdir(), `gitleaks-${path.basename(dir)}.json`);
+      try {
+        // --redact keeps the actual secret values out of our database and reports.
+        const args = ['git', '--no-banner', '--redact', '--exit-code', '0', '--report-format', 'json', '--report-path', reportPath, dir];
+        log('info', `Running: ${this.gitleaksBin} ${args.join(' ')}`);
+        await runCommand(this.gitleaksBin, args, { signal, spawn: this.spawn });
+        // gitleaks always writes the report ("[]" when clean), so a missing file means the scan did not complete.
+        const raw = await fs.readFile(reportPath, 'utf8').catch((err) => {
+          throw new AdapterError(`gitleaks did not produce a report: ${err.message}`, { transient: false, cause: err });
+        });
+        let report;
+        try {
+          report = JSON.parse(raw || '[]');
+        } catch (err) {
+          throw new AdapterError(`Could not parse gitleaks JSON output: ${err.message}`, { transient: false, cause: err });
+        }
+        const findings = normalizeGitleaksReport(report);
+        log('info', `Gitleaks reported ${findings.length} secret(s) across the last ${depth} commit(s)`);
+        return findings;
+      } finally {
+        await fs.rm(reportPath, { force: true }).catch(() => {});
+      }
+    });
   }
 }

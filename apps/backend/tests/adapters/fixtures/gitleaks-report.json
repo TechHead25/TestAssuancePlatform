@@ -1,0 +1,26 @@
+[
+  {
+    "RuleID": "aws-access-token",
+    "Description": "AWS Access Key ID",
+    "StartLine": 12,
+    "EndLine": 12,
+    "Match": "aws_access_key_id = REDACTED",
+    "Secret": "REDACTED",
+    "File": "config/settings.js",
+    "Commit": "4f2a9c1e7b3d5a6f8e9d0c1b2a3f4e5d6c7b8a9f",
+    "Entropy": 3.7,
+    "Author": "dev",
+    "Date": "2021-03-04T10:00:00Z",
+    "Tags": [],
+    "Fingerprint": "4f2a9c1e:config/settings.js:aws-access-token:12"
+  },
+  {
+    "RuleID": "generic-api-key",
+    "Description": "Generic API Key",
+    "StartLine": 3,
+    "Match": "API_KEY=REDACTED",
+    "File": ".env.example",
+    "Commit": "",
+    "Tags": []
+  }
+]

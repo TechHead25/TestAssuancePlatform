@@ -56,8 +56,20 @@ Demo logins (from `npm run seed` or mock mode):
 - `admin@assurance.test` / `Admin@12345` (ADMIN)
 - `tester@assurance.test` / `Tester@12345` (TESTER)
 
-Trivy scans need the `trivy` binary on PATH (the Docker image already includes it), and the
-target must be a git repository URL (or set `scanType: image`). Semgrep scans need `semgrep` and `git`.
+## Scanners
+
+| Engine (Run dialog) | Tool | Target | Finds |
+|---|---|---|---|
+| **PLAYWRIGHT** | Playwright (headless Chromium) | Live website URL | HTTP errors, JS/console errors, broken links and images, missing security headers |
+| | axe-core | same page | WCAG 2.0/2.1 A and AA accessibility violations |
+| | built-in checks | same page | Cookies missing Secure/HttpOnly/SameSite; TLS certificate expiring or expired; TLS 1.0/1.1 |
+| **TRIVY** → Trivy | Trivy | Git repo URL, or container image (`scanType: image`) | Vulnerable dependencies (CVEs), misconfigurations, secrets in current files |
+| **TRIVY** → Semgrep | Semgrep (`p/default` ruleset) | Git repo URL | Insecure code patterns (SAST): SQL injection, XSS, unsafe deserialization… |
+| **TRIVY** → Gitleaks | Gitleaks (`--redact`) | Git repo URL | Secrets anywhere in the last N commits of git history (default 500) |
+
+The Docker image already contains all of these. For local dev, put `trivy`, `semgrep`, `gitleaks` and `git` on PATH.
+Active attack scanners (OWASP ZAP active scan, Nuclei) are deliberately not included: they send thousands of
+attack requests and are only appropriate against systems you own.
 
 ## Tests
 ```powershell
