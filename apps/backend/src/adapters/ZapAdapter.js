@@ -26,6 +26,7 @@ import {
 } from '@assurance/shared';
 
 export const ZAP_LIMITS = Object.freeze({ maxSpiderMinutes: 5, maxActiveMinutes: 10 });
+const DOM_XSS_RULE = '40026';
 
 // Never crawl or attack loopback / private / metadata addresses or the stack's own services.
 const EXCLUDE_REGEXES = [
@@ -108,6 +109,13 @@ export class ZapAdapter {
       });
     } catch (err) {
       if (signal?.aborted) throw createAbortError();
+      if (err?.name === 'TimeoutError') {
+        throw new AdapterError(`OWASP ZAP did not respond to ${path} within 30 s (it may be overloaded).`, {
+          code: ErrorCode.ADAPTER_FAILED,
+          transient: true,
+          cause: err,
+        });
+      }
       throw new AdapterError(`OWASP ZAP is not reachable at ${this.baseUrl}. Start it with: docker compose --profile zap up -d`, {
         code: ErrorCode.TOOL_NOT_INSTALLED,
         transient: false,
@@ -123,8 +131,18 @@ export class ZapAdapter {
 
   async #waitFor(statusPath, scanId, label, signal, log) {
     let last = -1;
+    let stalls = 0;
     for (;;) {
-      const { status } = await this.#api(statusPath, { scanId }, signal);
+      let status;
+      try {
+        ({ status } = await this.#api(statusPath, { scanId }, signal));
+        stalls = 0;
+      } catch (err) {
+        // ZAP's API can stall briefly while a scan is busy: retry a few polls before giving up.
+        if (err.code !== ErrorCode.ADAPTER_FAILED || !err.transient || ++stalls > 3) throw err;
+        log('warn', `${label}: ZAP is busy, waiting (${stalls}/3)`);
+        continue;
+      }
       const pct = Number(status);
       if (pct >= 100) return;
       if (pct >= last + 25) {
@@ -159,6 +177,20 @@ export class ZapAdapter {
     }
     await this.#api('/JSON/spider/action/setOptionMaxDuration/', { Integer: spiderMinutes }, signal);
 
+    // Fetch the target once through ZAP: fails fast with a clear error when the site is down
+    // (otherwise the spider "succeeds" with nothing fetched), and seeds the site tree for the active scan.
+    try {
+      await this.#api('/JSON/core/action/accessUrl/', { url: targetUrl, followRedirects: 'true' }, signal);
+    } catch (err) {
+      if (signal?.aborted) throw createAbortError();
+      if (err.code === ErrorCode.TOOL_NOT_INSTALLED) throw err;
+      throw new AdapterError(`ZAP could not reach ${targetUrl}: the site is down, blocking the scanner, or not reachable from this server.`, {
+        code: ErrorCode.ADAPTER_FAILED,
+        transient: false,
+        cause: err,
+      });
+    }
+
     let spiderId;
     let ascanId;
     const stopAll = () => {
@@ -175,6 +207,8 @@ export class ZapAdapter {
 
       if (mode === 'full') {
         await this.#api('/JSON/ascan/action/setOptionMaxScanDurationInMins/', { Integer: activeMinutes }, signal);
+        // DOM XSS (40026) drives headless Firefox instances that can exhaust ZAP's memory and stall its API.
+        await this.#api('/JSON/ascan/action/disableScanners/', { ids: DOM_XSS_RULE }, signal).catch(() => {});
         log('warn', `Starting ACTIVE scan (attack payloads) for up to ${activeMinutes} min`);
         ({ scan: ascanId } = await this.#api('/JSON/ascan/action/scan/', { url: targetUrl, recurse: 'true' }, signal));
         await this.#waitFor('/JSON/ascan/view/status/', ascanId, 'Active scan', signal, log);
@@ -210,6 +244,7 @@ export class ZapAdapter {
       );
       return findings;
     } catch (err) {
+      stopAll(); // never leave a spider or attack scan running after a failed run
       if (signal?.aborted) throw createAbortError();
       throw err;
     } finally {

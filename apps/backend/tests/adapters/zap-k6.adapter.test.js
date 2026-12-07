@@ -116,15 +116,24 @@ describe('ZAP alert normalizer', () => {
 });
 
 /** Fake ZAP API that records calls; spider and active scan complete on the second status poll. */
-function fakeZap({ alerts = [alert({})] } = {}) {
+function fakeZap({ alerts = [alert({})], unreachable = false, stallPolls = 0, failAlerts = false } = {}) {
   const calls = [];
   const polls = {};
+  let stalls = 0;
   const fetchFn = async (url, init) => {
     const u = new URL(url);
+    if (u.pathname === '/JSON/ascan/view/status/' && stalls < stallPolls) {
+      stalls += 1;
+      calls.push({ path: u.pathname, stalled: true });
+      throw new DOMException('The operation timed out.', 'TimeoutError');
+    }
     calls.push({ path: u.pathname, params: Object.fromEntries(u.searchParams), key: init.headers['X-ZAP-API-Key'] });
     const body = (() => {
       switch (u.pathname) {
         case '/JSON/core/view/version/': return { version: '2.17.1' };
+        case '/JSON/core/action/accessUrl/':
+          if (unreachable) return { code: 'internal_error', message: 'Internal Error' };
+          return { accessUrl: [{ responseHeader: 'HTTP/1.1 200 OK' }] };
         case '/JSON/spider/action/scan/': return { scan: '1' };
         case '/JSON/ascan/action/scan/': return { scan: '7' };
         case '/JSON/spider/view/status/':
@@ -133,7 +142,7 @@ function fakeZap({ alerts = [alert({})] } = {}) {
           return { status: polls[u.pathname] > 1 ? '100' : '40' };
         case '/JSON/spider/view/results/': return { results: ['https://shop.test/', 'https://shop.test/cart'] };
         case '/JSON/pscan/view/recordsToScan/': return { recordsToScan: '0' };
-        case '/JSON/core/view/alerts/': return { alerts: Number(u.searchParams.get('start')) === 0 ? alerts : [] };
+        case '/JSON/core/view/alerts/': if (failAlerts) return { code: 'internal_error', message: 'boom' }; return { alerts: Number(u.searchParams.get('start')) === 0 ? alerts : [] };
         default: return { Result: 'OK' };
       }
     })();
@@ -167,6 +176,32 @@ describe('ZapAdapter', () => {
     await adapter.execute({ targetUrl: 'https://shop.test/', config: { mode: 'full', confirmOwnership: true, activeMinutes: 3 } });
     expect(zap.calls.find((c) => c.path === '/JSON/ascan/action/setOptionMaxScanDurationInMins/').params.Integer).toBe('3');
     expect(zap.calls.some((c) => c.path === '/JSON/ascan/action/scan/')).toBe(true);
+  });
+
+  it('disables the browser-based DOM XSS rule and rides out short API stalls in a full scan', async () => {
+    const zap = fakeZap({ stallPolls: 2 });
+    const adapter = new ZapAdapter({ fetchFn: zap.fetchFn, pollMs: 1 });
+    const findings = await adapter.execute({ targetUrl: 'https://shop.test/', config: { mode: 'full', confirmOwnership: true } });
+    expect(zap.calls.find((c) => c.path === '/JSON/ascan/action/disableScanners/').params.ids).toBe('40026');
+    expect(zap.calls.filter((c) => c.stalled)).toHaveLength(2);
+    expect(findings.at(-1).ruleId).toBe('summary');
+  });
+
+  it('stops the spider and active scan when a run fails', async () => {
+    const zap = fakeZap({ failAlerts: true });
+    const adapter = new ZapAdapter({ fetchFn: zap.fetchFn, pollMs: 1 });
+    await expect(adapter.execute({ targetUrl: 'https://shop.test/', config: { mode: 'full', confirmOwnership: true } })).rejects.toThrow(/boom/);
+    await new Promise((r) => setTimeout(r, 10));
+    const paths = zap.calls.map((c) => c.path);
+    expect(paths).toContain('/JSON/spider/action/stop/');
+    expect(paths).toContain('/JSON/ascan/action/stop/');
+  });
+
+  it('fails clearly, before spidering, when the target site is unreachable', async () => {
+    const zap = fakeZap({ unreachable: true });
+    const adapter = new ZapAdapter({ fetchFn: zap.fetchFn, pollMs: 1 });
+    await expect(adapter.execute({ targetUrl: 'https://down.test/', config: {} })).rejects.toThrow(/could not reach https:\/\/down\.test\//);
+    expect(zap.calls.some((c) => c.path === '/JSON/spider/action/scan/')).toBe(false);
   });
 
   it('reports TOOL_NOT_INSTALLED when ZAP is unreachable', async () => {
